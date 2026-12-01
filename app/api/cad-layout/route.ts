@@ -93,7 +93,7 @@ export async function POST(request: Request) {
     : path.resolve(process.cwd(), 'outputs');
 
   const key = dxfCacheKey(body, guard.canonicalRole, shouldWatermark);
-  const cached = await cacheGet<{ filename: string; svgFilename?: string; svgFilenames?: string[] }>(key);
+  const cached = await cacheGet<{ filename: string; svgFilename?: string; svgFilenames?: string[]; mapViewport?: any }>(key);
   if (cached) {
     const cachedPath = path.join(/*turbopackIgnore: true*/ outputsDir, cached.filename);
     const cachedSvgFiles = cached.svgFilenames?.length
@@ -101,6 +101,7 @@ export async function POST(request: Request) {
       : (cached.svgFilename ? [cached.svgFilename] : []);
     const cachedSvgOk = !body.includeSvg || (
       cachedSvgFiles.length > 0 &&
+      Boolean(cached.mapViewport) &&
       cachedSvgFiles.every((sf) => fs.existsSync(/*turbopackIgnore: true*/ path.join(/*turbopackIgnore: true*/ outputsDir, sf)))
     );
     if (fs.existsSync(/*turbopackIgnore: true*/ cachedPath) && cachedSvgOk) {
@@ -113,6 +114,7 @@ export async function POST(request: Request) {
         fileUrl: `/api/download?file=${cached.filename}`,
         dxfUrl: `/api/download?file=${cached.filename}`,
         ...(svgUrls.length > 0 ? { svgUrl: svgUrls[0], svgUrls } : {}),
+        ...(cached.mapViewport ? { mapViewport: cached.mapViewport } : {}),
         cache: 'hit',
       });
     }
@@ -170,6 +172,7 @@ export async function POST(request: Request) {
       output_path: outputFilePath,
       output_format: 'dxf',
       include_svg: Boolean(body.includeSvg),
+      satellite_overlay: Boolean(body.satelliteOverlay),
       payload: body,
       layout_config: body.layoutConfig || null,
       render_mode: body.renderMode || 'layout'
@@ -182,6 +185,7 @@ export async function POST(request: Request) {
         : ((result as any).svg_file ? [(result as any).svg_file] : []);
       const existingSvgFiles = rawSvgFiles.filter((p) => p && fs.existsSync(/*turbopackIgnore: true*/ p));
       const svgFilenames = existingSvgFiles.map((p) => path.basename(p));
+      const mapViewport = (result as any).map_viewport || null;
 
       if (fs.existsSync(/*turbopackIgnore: true*/ dxfPath)) {
         const dxfFilename = path.basename(dxfPath);
@@ -189,6 +193,7 @@ export async function POST(request: Request) {
         await cacheSet(key, { 
           filename: dxfFilename,
           ...(svgFilenames.length > 0 ? { svgFilename: svgFilenames[0], svgFilenames } : {}),
+          ...(mapViewport ? { mapViewport } : {}),
         }, CACHE_TTL_DXF);
 
         const svgUrls = svgFilenames.map((sf) => `/api/download?file=${sf}`);
@@ -200,6 +205,7 @@ export async function POST(request: Request) {
           fileUrl: `/api/download?file=${dxfFilename}`,
           dxfUrl: `/api/download?file=${dxfFilename}`,
           ...(svgUrls.length > 0 ? { svgUrl: svgUrls[0], svgUrls } : {}),
+          ...(mapViewport ? { mapViewport } : {}),
           cache: 'miss',
         });
       }

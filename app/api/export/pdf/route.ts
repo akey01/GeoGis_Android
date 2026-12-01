@@ -197,6 +197,8 @@ export async function POST(request: Request) {
       template_path: templatePath,
       output_path: outputFilePath,
       output_format: 'pdf',
+      satellite_overlay: Boolean(body.satelliteOverlay),
+      satellite_image_data_url: typeof body.satelliteImageDataUrl === 'string' ? body.satelliteImageDataUrl : null,
       payload: body,
       layout_config: body.layoutConfig || null,
       render_mode: body.renderMode || 'layout',

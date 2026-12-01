@@ -6,6 +6,7 @@ idéntico al plano CAD usando una tabla CTB monocromática fija y paginación
 automática (Hoja 1: Plano Principal; Hoja 2+: Anexo Lateral cuando >38 vértices).
 """
 
+import base64
 import io
 import math
 import os
@@ -19,6 +20,7 @@ from ezdxf import bbox as ezdxf_bbox
 
 from reportlab.graphics import renderPDF
 from reportlab.lib.units import mm
+from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas as rl_canvas
 from svglib.svglib import svg2rlg
 
@@ -29,8 +31,71 @@ A3_WIDTH_PT = A3_WIDTH_MM * mm
 A3_HEIGHT_PT = A3_HEIGHT_MM * mm
 
 
+def _entity_xy_center(entity) -> Optional[Tuple[float, float]]:
+    """Obtiene el centro aproximado (cx, cy) en modelspace de una entidad DXF."""
+    etype = entity.dxftype()
+    try:
+        if etype == 'LINE':
+            return (
+                (float(entity.dxf.start.x) + float(entity.dxf.end.x)) * 0.5,
+                (float(entity.dxf.start.y) + float(entity.dxf.end.y)) * 0.5,
+            )
+        if etype == 'LWPOLYLINE':
+            pts = list(entity.get_points('xy'))
+            if pts:
+                return (
+                    sum(float(p[0]) for p in pts) / len(pts),
+                    sum(float(p[1]) for p in pts) / len(pts),
+                )
+        if etype == 'POLYLINE':
+            pts = list(entity.points())
+            if pts:
+                return (
+                    sum(float(p[0]) for p in pts) / len(pts),
+                    sum(float(p[1]) for p in pts) / len(pts),
+                )
+        if etype in ('TEXT', 'MTEXT', 'INSERT'):
+            return (float(entity.dxf.insert.x), float(entity.dxf.insert.y))
+        if etype == 'POINT':
+            return (float(entity.dxf.location.x), float(entity.dxf.location.y))
+        if etype in ('CIRCLE', 'ARC', 'ELLIPSE'):
+            return (float(entity.dxf.center.x), float(entity.dxf.center.y))
+        if etype in ('SOLID', 'TRACE'):
+            vs = [getattr(entity.dxf, f'vtx{i}') for i in range(4) if hasattr(entity.dxf, f'vtx{i}')]
+            if vs:
+                return (
+                    sum(float(v.x) for v in vs) / len(vs),
+                    sum(float(v.y) for v in vs) / len(vs),
+                )
+        box = ezdxf_bbox.extents([entity], fast=True)
+        if box.has_data:
+            return (
+                (float(box.extmin.x) + float(box.extmax.x)) * 0.5,
+                (float(box.extmin.y) + float(box.extmax.y)) * 0.5,
+            )
+    except Exception:
+        pass
+    return None
+
+
+def _point_in_box(pt: Optional[Tuple[float, float]], box: Optional[dict]) -> bool:
+    if not pt or not box:
+        return False
+    px, py = pt
+    bx = float(box['x'])
+    by = float(box['y'])
+    bw = float(box['w'])
+    bh = float(box['h'])
+    return bx <= px <= (bx + bw) and by <= py <= (by + bh)
+
+
 class _MonochromeCtbFrontend(Frontend):
-    """Aplica tabla de plumillas (CTB) monocromática y espesores CAD al exportar PDF/SVG."""
+    """Aplica tabla de plumillas (CTB) monocromática y espesores CAD (o contraste sobre ortofoto)."""
+
+    def __init__(self, ctx, out, config=..., satellite_overlay: bool = False, map_viewport: Optional[dict] = None):
+        super().__init__(ctx, out, config=config)
+        self.satellite_overlay = satellite_overlay
+        self.map_viewport = map_viewport
 
     def override_properties(self, entity, properties):
         layer = (properties.layer or getattr(entity.dxf, 'layer', '') or '').upper()
@@ -38,6 +103,54 @@ class _MonochromeCtbFrontend(Frontend):
         if layer == 'DEFPOINTS':
             properties.is_visible = False
             return
+
+        lw = float(properties.lineweight or 0.0)
+
+        if self.satellite_overlay and self.map_viewport and layer != 'MARCO':
+            pt = _entity_xy_center(entity)
+            in_plot = False
+            if pt:
+                px, py = pt
+                in_plot = (
+                    float(self.map_viewport['minE']) <= px <= float(self.map_viewport['maxE'])
+                    and float(self.map_viewport['minN']) <= py <= float(self.map_viewport['maxN'])
+                )
+            in_white_box = (
+                _point_in_box(pt, self.map_viewport.get('infoBox'))
+                or _point_in_box(pt, self.map_viewport.get('scaleBarBox'))
+            )
+            if in_plot and not in_white_box:
+                if layer == 'HATCH':
+                    properties.is_visible = False
+                    return
+                if layer == 'POLIGONO':
+                    properties.color = '#ef4444'
+                    properties.lineweight = max(lw, 0.42)
+                    return
+                if layer == 'GRILLA':
+                    properties.color = '#f1f5f9'
+                    properties.lineweight = 0.12
+                    return
+                if layer == 'COTAS':
+                    properties.color = '#fde047'
+                    properties.lineweight = max(lw, 0.18)
+                    return
+                if layer in ('TEXTOS', 'NOTAS'):
+                    properties.color = '#ffffff'
+                    properties.lineweight = max(lw, 0.18) if lw > 0.0 else 0.18
+                    return
+                if layer == 'CURVAS_MAESTRAS':
+                    properties.color = '#f59e0b'
+                    properties.lineweight = max(lw, 0.32)
+                    return
+                if layer == 'CURVAS_INTERMEDIAS':
+                    properties.color = '#fde68a'
+                    properties.lineweight = 0.15
+                    return
+                if layer in ('MALLA_DEM', 'NODOS_DEM'):
+                    properties.color = '#cbd5e1'
+                    properties.lineweight = 0.10
+                    return
 
         if layer == 'HATCH':
             properties.color = '#e6e6e6'
@@ -53,7 +166,6 @@ class _MonochromeCtbFrontend(Frontend):
             # POLIGONO, UBICACION, MARCO, TEXTOS, NOTAS, CURVAS_MAESTRAS, 0, etc.
             properties.color = '#000000'
 
-        lw = float(properties.lineweight or 0.0)
         if layer == 'POLIGONO':
             properties.lineweight = max(lw, 0.35)
         elif layer == 'CURVAS_MAESTRAS':
@@ -120,14 +232,16 @@ def _render_region_to_svg(
     min_x: float,
     max_x: float,
     text_policy: TextPolicy = TextPolicy.OUTLINE,
+    satellite_overlay: bool = False,
+    map_viewport: Optional[dict] = None,
 ) -> Tuple[str, float, float]:
-    """Renderiza una región X de modelspace DXF como string SVG monocromático."""
+    """Renderiza una región X de modelspace DXF como string SVG."""
     ctx = RenderContext(doc)
     ctx.set_current_layout(msp)
     backend = SVGBackend()
     svg_cfg = config.Configuration(
         color_policy=config.ColorPolicy.COLOR,
-        background_policy=config.BackgroundPolicy.WHITE,
+        background_policy=config.BackgroundPolicy.OFF if satellite_overlay else config.BackgroundPolicy.WHITE,
         text_policy=text_policy,
         show_defpoints=False,
         min_lineweight=0.08,
@@ -142,7 +256,13 @@ def _render_region_to_svg(
             return True
         return False
 
-    frontend = _MonochromeCtbFrontend(ctx, backend, config=svg_cfg)
+    frontend = _MonochromeCtbFrontend(
+        ctx,
+        backend,
+        config=svg_cfg,
+        satellite_overlay=satellite_overlay,
+        map_viewport=map_viewport,
+    )
     frontend.draw_layout(
         msp,
         finalize=True,
@@ -163,7 +283,23 @@ def _render_region_to_svg(
     return svg_str, A3_WIDTH_MM, A3_HEIGHT_MM
 
 
-def _draw_svg_page_on_canvas(pdf_canvas: rl_canvas.Canvas, svg_str: str) -> None:
+def _decode_data_url_bytes(data_url: Optional[str]) -> Optional[bytes]:
+    if not data_url or not isinstance(data_url, str):
+        return None
+    if ',' not in data_url:
+        return None
+    try:
+        b64 = data_url.split(',', 1)[1].strip()
+        return base64.b64decode(b64)
+    except Exception:
+        return None
+
+
+def _draw_svg_page_on_canvas(
+    pdf_canvas: rl_canvas.Canvas,
+    svg_str: str,
+    fill_white_bg: bool = True,
+) -> None:
     """Dibuja un SVG centrado proporcionalmente dentro de una página A3 (420x297 mm)."""
     drawing = svg2rlg(io.BytesIO(svg_str.encode('utf-8')))
     if drawing is None or not drawing.width or not drawing.height:
@@ -179,12 +315,48 @@ def _draw_svg_page_on_canvas(pdf_canvas: rl_canvas.Canvas, svg_str: str) -> None
     offset_y = (A3_HEIGHT_PT - drawn_h) * 0.5
 
     pdf_canvas.saveState()
-    pdf_canvas.setFillColorRGB(1.0, 1.0, 1.0)
-    pdf_canvas.rect(0, 0, A3_WIDTH_PT, A3_HEIGHT_PT, stroke=0, fill=1)
+    if fill_white_bg:
+        pdf_canvas.setFillColorRGB(1.0, 1.0, 1.0)
+        pdf_canvas.rect(0, 0, A3_WIDTH_PT, A3_HEIGHT_PT, stroke=0, fill=1)
     pdf_canvas.translate(offset_x, offset_y)
     pdf_canvas.scale(scale, scale)
     renderPDF.draw(drawing, pdf_canvas, 0, 0)
     pdf_canvas.restoreState()
+
+
+def _paint_white_box_pt(pdf_canvas: rl_canvas.Canvas, box: Optional[dict]) -> None:
+    if not box:
+        return
+    rx = float(box['fracX']) * A3_WIDTH_PT
+    rw = float(box['fracW']) * A3_WIDTH_PT
+    rh = float(box['fracH']) * A3_HEIGHT_PT
+    ry = (1.0 - float(box['fracY']) - float(box['fracH'])) * A3_HEIGHT_PT
+    pdf_canvas.saveState()
+    pdf_canvas.setFillColorRGB(1.0, 1.0, 1.0)
+    pdf_canvas.rect(rx, ry, rw, rh, stroke=0, fill=1)
+    pdf_canvas.restoreState()
+
+
+def _draw_satellite_underlay_pt(
+    pdf_canvas: rl_canvas.Canvas,
+    map_viewport: dict,
+    img_bytes: bytes,
+) -> None:
+    """Dibuja la hoja blanca base, la ortofoto en plot_box y fondos blancos para cuadro y escala."""
+    pdf_canvas.saveState()
+    pdf_canvas.setFillColorRGB(1.0, 1.0, 1.0)
+    pdf_canvas.rect(0, 0, A3_WIDTH_PT, A3_HEIGHT_PT, stroke=0, fill=1)
+
+    rx = float(map_viewport['fracX']) * A3_WIDTH_PT
+    rw = float(map_viewport['fracW']) * A3_WIDTH_PT
+    rh = float(map_viewport['fracH']) * A3_HEIGHT_PT
+    ry = (1.0 - float(map_viewport['fracY']) - float(map_viewport['fracH'])) * A3_HEIGHT_PT
+    reader = ImageReader(io.BytesIO(img_bytes))
+    pdf_canvas.drawImage(reader, rx, ry, width=rw, height=rh, preserveAspectRatio=False, mask=None)
+    pdf_canvas.restoreState()
+
+    _paint_white_box_pt(pdf_canvas, map_viewport.get('infoBox'))
+    _paint_white_box_pt(pdf_canvas, map_viewport.get('scaleBarBox'))
 
 
 def _compute_page_x_ranges(
@@ -225,13 +397,24 @@ def render_pages_to_svg(
     margin: float,
     extra_right_extent: float,
     svg_output_path: str,
+    satellite_overlay: bool = False,
+    map_viewport: Optional[dict] = None,
 ) -> List[str]:
-    """Renderiza todas las páginas (Hoja 1 + Anexo si aplica) a archivos SVG monocromáticos A3."""
+    """Renderiza todas las páginas (Hoja 1 + Anexo si aplica) a archivos SVG A3."""
     pages_x_ranges = _compute_page_x_ranges(outer, margin, extra_right_extent)
     svg_files: List[str] = []
 
     for idx, (min_x, max_x) in enumerate(pages_x_ranges):
-        svg_str, _, _ = _render_region_to_svg(doc, msp, min_x, max_x, text_policy=TextPolicy.OUTLINE)
+        page_sat = bool(satellite_overlay and idx == 0)
+        svg_str, _, _ = _render_region_to_svg(
+            doc,
+            msp,
+            min_x,
+            max_x,
+            text_policy=TextPolicy.OUTLINE,
+            satellite_overlay=page_sat,
+            map_viewport=map_viewport if page_sat else None,
+        )
         out_path = _page_svg_path(svg_output_path, idx)
         os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
         with open(out_path, 'w', encoding='utf-8') as f_svg:
@@ -249,12 +432,16 @@ def render_doc_to_pdf(
     extra_right_extent: float,
     pdf_output_path: str,
     svg_output_path: Optional[str] = None,
+    satellite_overlay: bool = False,
+    map_viewport: Optional[dict] = None,
+    satellite_image_data_url: Optional[str] = None,
 ) -> dict:
     """
-    Exporta `doc` a PDF vectorial monocromático A3 horizontal (`420x297 mm`) y
-    opcionalmente escribe los SVG de todas las páginas en `svg_output_path` (y `_p2.svg` si hay anexo).
+    Exporta `doc` a PDF vectorial A3 horizontal (`420x297 mm`), monocromático por defecto
+    o con ortofoto satelital georreferenciada en Hoja 1 cuando `satellite_overlay=True`.
     """
     pages_x_ranges = _compute_page_x_ranges(outer, margin, extra_right_extent)
+    sat_img_bytes = _decode_data_url_bytes(satellite_image_data_url) if satellite_overlay else None
 
     os.makedirs(os.path.dirname(os.path.abspath(pdf_output_path)), exist_ok=True)
     pdf_canvas = rl_canvas.Canvas(pdf_output_path, pagesize=(A3_WIDTH_PT, A3_HEIGHT_PT))
@@ -265,7 +452,16 @@ def render_doc_to_pdf(
     rendered_pages = 0
 
     for idx, (min_x, max_x) in enumerate(pages_x_ranges):
-        svg_str, _, _ = _render_region_to_svg(doc, msp, min_x, max_x, text_policy=TextPolicy.OUTLINE)
+        page_sat = bool(satellite_overlay and idx == 0 and map_viewport and sat_img_bytes)
+        svg_str, _, _ = _render_region_to_svg(
+            doc,
+            msp,
+            min_x,
+            max_x,
+            text_policy=TextPolicy.OUTLINE,
+            satellite_overlay=page_sat,
+            map_viewport=map_viewport if page_sat else None,
+        )
 
         if svg_output_path:
             out_svg = _page_svg_path(svg_output_path, idx)
@@ -274,14 +470,19 @@ def render_doc_to_pdf(
                 f_svg.write(svg_str)
             svg_files.append(out_svg)
 
-        _draw_svg_page_on_canvas(pdf_canvas, svg_str)
+        if page_sat and map_viewport and sat_img_bytes:
+            _draw_satellite_underlay_pt(pdf_canvas, map_viewport, sat_img_bytes)
+            _draw_svg_page_on_canvas(pdf_canvas, svg_str, fill_white_bg=False)
+        else:
+            _draw_svg_page_on_canvas(pdf_canvas, svg_str, fill_white_bg=True)
+
         rendered_pages += 1
         if idx < len(pages_x_ranges) - 1:
             pdf_canvas.showPage()
 
     pdf_canvas.save()
     print(
-        f"[PDF] Generado PDF vectorial monocromatico A3: {pdf_output_path} ({rendered_pages} pagina(s))",
+        f"[PDF] Generado PDF vectorial A3: {pdf_output_path} ({rendered_pages} pagina(s), sat={bool(sat_img_bytes)})",
         file=sys.stderr,
     )
     return {

@@ -389,6 +389,8 @@ def main():
         payload = payload_input
         output_format = str(data.get('output_format') or payload.get('outputFormat') or 'dxf').lower()
         include_svg = bool(data.get('include_svg') or payload.get('includeSvg') or False)
+        satellite_overlay = bool(data.get('satellite_overlay') or payload.get('satelliteOverlay') or False)
+        satellite_image_data_url = data.get('satellite_image_data_url') or payload.get('satelliteImageDataUrl') or None
     except Exception as e:
         print(json.dumps({'status': 'error', 'message': f'Invalid input: {str(e)}'}))
         sys.exit(1)
@@ -1070,11 +1072,41 @@ def main():
     # Barra de Escala Gráfica a la derecha del cuadro de datos en la esquina inferior de map_box
     bar_x = box_x + box_w + text_h * 1.6
     bar_avail_w = (map_box['x'] + map_box['w'] - margin) - bar_x
-    if bar_avail_w > text_h * 12.0:
+    has_scale_bar = bar_avail_w > text_h * 12.0
+    if has_scale_bar:
         draw_scale_bar(
             msp, bar_x, box_y + text_h * 2.1, print_scale, bar_avail_w, text_h,
             layer='COTAS', style=text_style
         )
+
+    def _rect_frac(rx, ry, rw, rh):
+        return {
+            'x': float(rx),
+            'y': float(ry),
+            'w': float(rw),
+            'h': float(rh),
+            'fracX': float((rx - outer['x']) / outer['w']),
+            'fracY': float((outer['y'] + outer['h'] - (ry + rh)) / outer['h']),
+            'fracW': float(rw / outer['w']),
+            'fracH': float(rh / outer['h']),
+        }
+
+    sb_x = bar_x - text_h * 0.6
+    sb_y = box_y + text_h * 0.35
+    sb_w = min(bar_avail_w + text_h * 1.2, (map_box['x'] + map_box['w'] - margin * 0.4) - sb_x)
+    sb_h = text_h * 4.5
+    map_viewport = {
+        'minE': float(plot_box['x']),
+        'maxE': float(plot_box['x'] + plot_box['w']),
+        'minN': float(plot_box['y']),
+        'maxN': float(plot_box['y'] + plot_box['h']),
+        'fracX': float((plot_box['x'] - outer['x']) / outer['w']),
+        'fracY': float((outer['y'] + outer['h'] - (plot_box['y'] + plot_box['h'])) / outer['h']),
+        'fracW': float(plot_box['w'] / outer['w']),
+        'fracH': float(plot_box['h'] / outer['h']),
+        'infoBox': _rect_frac(box_x, box_y, box_w, box_h),
+        'scaleBarBox': _rect_frac(sb_x, sb_y, sb_w, sb_h) if has_scale_bar and sb_w > 0 else None,
+    }
 
 
     
@@ -1179,6 +1211,9 @@ def main():
             extra_right_extent=extra_right_extent,
             pdf_output_path=pdf_path,
             svg_output_path=svg_path if include_svg else None,
+            satellite_overlay=satellite_overlay,
+            map_viewport=map_viewport,
+            satellite_image_data_url=satellite_image_data_url,
         )
         svg_files = pdf_meta.get('svg_files') or ([pdf_meta['svg_file']] if pdf_meta.get('svg_file') else [])
     elif include_svg:
@@ -1190,12 +1225,14 @@ def main():
             margin=margin,
             extra_right_extent=extra_right_extent,
             svg_output_path=svg_path,
+            satellite_overlay=satellite_overlay,
+            map_viewport=map_viewport,
         )
 
     import gc
     gc.collect()
 
-    resp = {'status': 'success'}
+    resp = {'status': 'success', 'map_viewport': map_viewport}
     if output_format == 'pdf':
         resp['file'] = pdf_path
         resp['pdf_file'] = pdf_path

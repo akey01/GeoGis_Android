@@ -89,16 +89,22 @@ async function requestVectorPdf(
   }
 }
 
+export interface PdfExportExtras {
+  satelliteOverlay?: boolean;
+  satelliteImageDataUrl?: string | null;
+}
+
 /**
- * Exporta una parcela individual en PDF vectorial monocromático A3 horizontal (420x297 mm)
+ * Exporta una parcela individual en PDF vectorial A3 horizontal (420x297 mm)
  * generado directamente desde el mismo layout DXF de `render.py`.
- * Nunca fuerza ortofoto satelital (`includeSatellite: false`).
+ * Nunca fuerza ortofoto satelital (`includeSatellite: false`, `satelliteOverlay` opcional).
  */
 export async function exportParcelToPDF(
   parcel: Parcel,
   contourData?: ParcelContourData | null,
   contourOptions?: DxfContourOptions,
   metadataOverrides?: Record<string, any>,
+  pdfExtras?: PdfExportExtras,
 ): Promise<{ success: boolean; url?: string; pages?: number }> {
   if (
     !parcel.puntos ||
@@ -113,9 +119,13 @@ export async function exportParcelToPDF(
   const sanitized = cleanText(rawParcelName, 'Parcela') || rawParcelName;
   const projectName = encodeURIComponent(sanitized);
   const includeContours = Boolean(contourData && contourData.contours?.length && contourOptions?.includeContours !== false);
+  const useSatelliteOverlay = Boolean(pdfExtras?.satelliteOverlay && pdfExtras?.satelliteImageDataUrl);
 
   const parcelName = decodeURIComponent(projectName).replace(/\s+/g, '_');
-  const finalFileName = `${parcelName}${includeContours ? '_TOPO_OFICIAL' : ''}.pdf`;
+  const suffix = useSatelliteOverlay
+    ? `${includeContours ? '_TOPO_SAT_A3' : '_SAT_A3'}.pdf`
+    : `${includeContours ? '_TOPO_OFICIAL' : ''}.pdf`;
+  const finalFileName = `${parcelName}${suffix}`;
 
   const pAny = parcel as any;
   const body = {
@@ -125,6 +135,8 @@ export async function exportParcelToPDF(
     dxfOffsetY: DXF_OFFSET_Y,
     geometryType: parcel.geometryType,
     includeSatellite: false,
+    satelliteOverlay: useSatelliteOverlay,
+    ...(useSatelliteOverlay ? { satelliteImageDataUrl: pdfExtras!.satelliteImageDataUrl } : {}),
     contoursData: includeContours && contourData ? buildContoursPayload(contourData, contourOptions) : undefined,
     metadata: {
       includeSatellite: false,
@@ -151,9 +163,11 @@ export async function exportParcelToPDF(
     body,
     finalFileName,
     (pages) =>
-      includeContours
-        ? `PDF Topográfico A3 ${finalFileName} (${pages} pág.) descargado`
-        : `PDF A3 ${finalFileName} (${pages} pág.) descargado`,
+      useSatelliteOverlay
+        ? `PDF Satelital A3 ${finalFileName} (${pages} pág.) descargado`
+        : includeContours
+          ? `PDF Topográfico A3 ${finalFileName} (${pages} pág.) descargado`
+          : `PDF A3 ${finalFileName} (${pages} pág.) descargado`,
   );
 }
 
