@@ -36,8 +36,9 @@ import { toast } from 'react-hot-toast';
 import { toPng } from 'html-to-image';
 import { jsPDF } from 'jspdf';
 import { useAppStore, type Parcel } from '@/lib/store';
-import { exportParcelToDXF } from '@/lib/exportDxf';
+import { buildContoursPayload, exportParcelToDXF } from '@/lib/exportDxf';
 import { exportParcelToPDF } from '@/lib/exportPdf';
+import { DXF_SCALE_FACTOR, DXF_OFFSET_X, DXF_OFFSET_Y } from '@/lib/servicesConfig';
 import { hasPermission, isDemoRole } from '@/src/types/auth';
 import { useContourStore } from './useContourStore';
 import {
@@ -280,6 +281,10 @@ export default function ContourPrintModal() {
   const [loadingSat, setLoadingSat] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
   const [exportingDxf, setExportingDxf] = useState(false);
+  const [cadSvgPages, setCadSvgPages] = useState<string[]>([]);
+  const [loadingCadPreview, setLoadingCadPreview] = useState(false);
+  const [cadPreviewError, setCadPreviewError] = useState<string | null>(null);
+  const [cadReloadNonce, setCadReloadNonce] = useState(0);
 
   useEffect(() => {
     setMounted(true);
@@ -583,8 +588,12 @@ export default function ContourPrintModal() {
       toast.error('Impresión deshabilitada en Modo DEMO.');
       return;
     }
+    if (theme !== 'satellite' && (loadingCadPreview || cadSvgPages.length === 0)) {
+      toast.error('Espera a que cargue la vista previa CAD oficial antes de imprimir.');
+      return;
+    }
     window.print();
-  }, [isDemo, canPrint]);
+  }, [isDemo, canPrint, theme, loadingCadPreview, cadSvgPages.length]);
 
   const buildCadParcelObject = useCallback((): Parcel | null => {
     if (!basePlan) return null;
@@ -607,6 +616,136 @@ export default function ContourPrintModal() {
       }
     );
   }, [basePlan, parcelMeta]);
+
+  // Cargar vista previa SVG oficial directamente desde el motor CAD (render.py + dxf_to_pdf.py)
+  useEffect(() => {
+    if (!mounted || !printModalParcelId || !basePlan || theme !== 'cad') {
+      return;
+    }
+    const parcelObj = buildCadParcelObject();
+    if (!parcelObj || !parcelObj.puntos || parcelObj.puntos.length < 2) {
+      return;
+    }
+
+    const controller = new AbortController();
+    let active = true;
+
+    async function loadCadSvgPreview() {
+      setLoadingCadPreview(true);
+      setCadPreviewError(null);
+      try {
+        const rawParcelName = parcelObj!.nombre ? String(parcelObj!.nombre).trim() : 'Parcela';
+        const sanitized = rawParcelName
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .replace(/[^\x20-\x7E]/g, '')
+          .replace(/[^a-zA-Z0-9.,:/()#°'" -]/g, '')
+          .trim() || rawParcelName;
+        const pAny = parcelObj as any;
+
+        const res = await fetch('/api/cad-layout', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          signal: controller.signal,
+          body: JSON.stringify({
+            points: parcelObj!.puntos,
+            dxfScaleFactor: DXF_SCALE_FACTOR,
+            dxfOffsetX: DXF_OFFSET_X,
+            dxfOffsetY: DXF_OFFSET_Y,
+            geometryType: parcelObj!.geometryType || 'cerrada',
+            includeSatellite: false,
+            includeSvg: true,
+            contoursData:
+              hasContours && data
+                ? buildContoursPayload(data, { showDemGrid, showIntermediateLabels })
+                : undefined,
+            metadata: {
+              includeSatellite: false,
+              projectName: encodeURIComponent(sanitized),
+              areaDoc: parcelObj!.area,
+              fecha: parcelObj!.fecha,
+              estado: pAny.estado || '',
+              municipio: pAny.municipio || '',
+              parroquia: pAny.parroquia || '',
+              propietario: pAny.propietario || '',
+              rif: pAny.rif || '',
+              domicilio: pAny.domicilio || '',
+              profesional: pAny.profesional || '',
+              civ: pAny.civ || '',
+              zona: pAny.zona || '',
+              seccion: pAny.seccion || '',
+              cedulaCat: pAny.cedulaCat || '',
+              observaciones: pAny.observaciones || '',
+            },
+          }),
+        });
+
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(errData.error || errData.message || `Error HTTP ${res.status}`);
+        }
+
+        const payload = await res.json();
+        const urls: string[] =
+          Array.isArray(payload.svgUrls) && payload.svgUrls.length > 0
+            ? payload.svgUrls
+            : payload.svgUrl
+              ? [payload.svgUrl]
+              : [];
+
+        if (payload.status !== 'success' || urls.length === 0) {
+          throw new Error('El motor CAD no devolvió las páginas SVG oficiales.');
+        }
+
+        const svgs = await Promise.all(
+          urls.map(async (u) => {
+            const sep = u.includes('?') ? '&' : '?';
+            const r = await fetch(`${u}${sep}t=${Date.now()}`, {
+              credentials: 'include',
+              cache: 'no-store',
+              signal: controller.signal,
+            });
+            if (!r.ok) {
+              throw new Error(`No se pudo descargar vista previa SVG (${r.status})`);
+            }
+            const rawSvg = await r.text();
+            return rawSvg.replace(/<script[\s\S]*?<\/script>/gi, '');
+          }),
+        );
+
+        if (active) {
+          setCadSvgPages(svgs);
+        }
+      } catch (err: any) {
+        if (err?.name === 'AbortError' || !active) return;
+        console.error('[CAD Preview Error]', err);
+        setCadSvgPages([]);
+        setCadPreviewError(err?.message || 'Error al generar vista previa CAD oficial.');
+      } finally {
+        if (active) {
+          setLoadingCadPreview(false);
+        }
+      }
+    }
+
+    loadCadSvgPreview();
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [
+    mounted,
+    printModalParcelId,
+    basePlan,
+    theme,
+    buildCadParcelObject,
+    hasContours,
+    data,
+    showDemGrid,
+    showIntermediateLabels,
+    cadReloadNonce,
+  ]);
 
   const handleDownloadPdf = useCallback(async () => {
     if (!basePlan) return;
@@ -796,10 +935,16 @@ export default function ContourPrintModal() {
       <style
         dangerouslySetInnerHTML={{
           __html: `
+            .cad-svg-preview svg {
+              width: 100% !important;
+              height: 100% !important;
+              display: block !important;
+              background: #ffffff !important;
+            }
             @media print {
               @page {
                 size: A3 landscape;
-                margin: 5mm;
+                margin: 0;
               }
               html, body {
                 background: #ffffff !important;
@@ -823,16 +968,22 @@ export default function ContourPrintModal() {
                 overflow: visible !important;
               }
               #contour-print-sheet,
-              #contour-print-annex {
+              #contour-print-annex,
+              .cad-print-page {
                 width: 100% !important;
                 max-width: none !important;
+                min-width: 0 !important;
+                height: auto !important;
+                border: none !important;
+                padding: 0 !important;
                 box-shadow: none !important;
                 margin: 0 !important;
                 page-break-after: always;
                 break-after: page;
               }
               #contour-print-annex:last-child,
-              #contour-print-sheet:last-child {
+              #contour-print-sheet:last-child,
+              .cad-print-page:last-child {
                 page-break-after: auto;
                 break-after: auto;
               }
@@ -1069,9 +1220,49 @@ export default function ContourPrintModal() {
 
       {/* ── Lienzo Scrollable con Lámina A3 Oficial (y Anexo si >38 vértices) ── */}
       <div className="flex-1 overflow-auto p-3 md:p-5 flex flex-col items-center gap-6 print:p-0 print:overflow-visible print:block">
-        {/* ==================== HOJA 1: LÁMINA OFICIAL A3 (3 CUERPOS: 49% / 31% / 20%) ==================== */}
-        <div
-          id="contour-print-sheet"
+        {!isSat ? (
+          loadingCadPreview ? (
+            <div className="w-[1380px] min-w-[1380px] h-[976px] bg-white text-slate-800 border-2 border-slate-900 shadow-2xl shrink-0 flex flex-col items-center justify-center gap-3">
+              <Loader2 className="w-10 h-10 animate-spin text-emerald-600" />
+              <p className="text-sm font-extrabold uppercase tracking-widest">
+                Generando plano oficial CAD monocromático (idéntico al DXF)...
+              </p>
+            </div>
+          ) : cadPreviewError || cadSvgPages.length === 0 ? (
+            <div className="w-[1380px] min-w-[1380px] h-[976px] bg-white text-slate-900 border-2 border-slate-900 shadow-2xl shrink-0 flex flex-col items-center justify-center gap-4 p-8 text-center">
+              <AlertTriangle className="w-10 h-10 text-amber-600" />
+              <div className="space-y-1 max-w-lg">
+                <p className="text-sm font-black uppercase tracking-wider">
+                  No se pudo cargar la vista previa CAD oficial
+                </p>
+                <p className="text-xs font-mono text-slate-600">
+                  {cadPreviewError || 'Sin páginas SVG disponibles.'}
+                </p>
+              </div>
+              <button
+                onClick={() => setCadReloadNonce((n) => n + 1)}
+                className="px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold uppercase tracking-wider transition-colors"
+              >
+                Reintentar vista previa CAD
+              </button>
+            </div>
+          ) : (
+            <>
+              {cadSvgPages.map((svgMarkup, idx) => (
+                <div
+                  key={idx}
+                  id={idx === 0 ? 'contour-print-sheet' : 'contour-print-annex'}
+                  className="cad-print-page cad-svg-preview w-[1380px] min-w-[1380px] h-[976px] bg-white shadow-2xl shrink-0 overflow-hidden"
+                  dangerouslySetInnerHTML={{ __html: svgMarkup }}
+                />
+              ))}
+            </>
+          )
+        ) : (
+          <>
+            {/* ==================== HOJA 1: LÁMINA OFICIAL A3 SATELITAL (3 CUERPOS: 49% / 31% / 20%) ==================== */}
+            <div
+              id="contour-print-sheet"
           className="w-[1380px] min-w-[1380px] h-[976px] bg-white text-slate-900 border-2 border-slate-900 p-2 shadow-2xl shrink-0"
         >
           <div className="w-full h-full border-[1.5px] border-slate-900 grid grid-cols-[49%_31%_20%] bg-white">
@@ -1962,6 +2153,8 @@ export default function ContourPrintModal() {
               </div>
             </div>
           </div>
+        )}
+          </>
         )}
       </div>
     </div>

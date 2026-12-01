@@ -10,7 +10,7 @@ import io
 import math
 import os
 import sys
-from typing import Callable, Optional, Tuple
+from typing import List, Optional, Tuple
 
 from ezdxf.addons.drawing import Frontend, RenderContext, config, layout
 from ezdxf.addons.drawing.svg import SVGBackend
@@ -59,7 +59,13 @@ class _MonochromeCtbFrontend(Frontend):
         elif layer == 'CURVAS_MAESTRAS':
             properties.lineweight = max(lw, 0.30)
         elif layer in ('MARCO', 'UBICACION'):
-            properties.lineweight = max(lw, 0.18)
+            properties.lineweight = max(lw, 0.22)
+        elif layer in ('COTAS', 'TEXTOS', 'NOTAS'):
+            properties.lineweight = max(lw, 0.15) if lw > 0.0 else 0.15
+        elif layer == 'CURVAS_INTERMEDIAS':
+            properties.lineweight = 0.13
+        elif layer in ('GRILLA', 'MALLA_DEM', 'NODOS_DEM'):
+            properties.lineweight = 0.10
 
 
 def _entity_x_bounds(entity) -> Optional[Tuple[float, float]]:
@@ -124,7 +130,8 @@ def _render_region_to_svg(
         background_policy=config.BackgroundPolicy.WHITE,
         text_policy=text_policy,
         show_defpoints=False,
-        min_lineweight=0.10,
+        min_lineweight=0.08,
+        lineweight_scaling=1.0,
     )
     matched_count = 0
 
@@ -180,6 +187,60 @@ def _draw_svg_page_on_canvas(pdf_canvas: rl_canvas.Canvas, svg_str: str) -> None
     pdf_canvas.restoreState()
 
 
+def _compute_page_x_ranges(
+    outer: dict,
+    margin: float,
+    extra_right_extent: float,
+) -> List[Tuple[float, float]]:
+    """Calcula los rangos horizontales [min_x, max_x] para Hoja 1 y Anexo (>38 vértices)."""
+    outer_x = float(outer['x'])
+    outer_w = float(outer['w'])
+    safe_margin = max(float(margin or 0.0), 1e-3)
+
+    # Hoja 1: marco principal [outer_x - margin, outer_x + outer_w + margin]
+    # El módulo anexo en cad_geometry comienza en outer_x + outer_w + 2*margin,
+    # por lo que split_x separa limpiamente Hoja 1 y Anexo sin solapamiento.
+    split_x = outer_x + outer_w + safe_margin
+    pages_x_ranges = [(outer_x - safe_margin * 2.0, split_x)]
+
+    if float(extra_right_extent or 0.0) > 0.0:
+        annex_max_x = outer_x + outer_w + float(extra_right_extent) + safe_margin * 2.0
+        pages_x_ranges.append((split_x, annex_max_x))
+
+    return pages_x_ranges
+
+
+def _page_svg_path(base_svg_path: str, page_idx: int) -> str:
+    """Retorna `base_svg_path` para la Hoja 1 (idx=0) y `<stem>_p{idx+1}.svg` para anexos."""
+    if page_idx == 0:
+        return base_svg_path
+    stem, ext = os.path.splitext(base_svg_path)
+    return f"{stem}_p{page_idx + 1}{ext or '.svg'}"
+
+
+def render_pages_to_svg(
+    doc,
+    msp,
+    outer: dict,
+    margin: float,
+    extra_right_extent: float,
+    svg_output_path: str,
+) -> List[str]:
+    """Renderiza todas las páginas (Hoja 1 + Anexo si aplica) a archivos SVG monocromáticos A3."""
+    pages_x_ranges = _compute_page_x_ranges(outer, margin, extra_right_extent)
+    svg_files: List[str] = []
+
+    for idx, (min_x, max_x) in enumerate(pages_x_ranges):
+        svg_str, _, _ = _render_region_to_svg(doc, msp, min_x, max_x, text_policy=TextPolicy.OUTLINE)
+        out_path = _page_svg_path(svg_output_path, idx)
+        os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+        with open(out_path, 'w', encoding='utf-8') as f_svg:
+            f_svg.write(svg_str)
+        svg_files.append(out_path)
+
+    return svg_files
+
+
 def render_doc_to_pdf(
     doc,
     msp,
@@ -191,39 +252,27 @@ def render_doc_to_pdf(
 ) -> dict:
     """
     Exporta `doc` a PDF vectorial monocromático A3 horizontal (`420x297 mm`) y
-    opcionalmente escribe el SVG de la Hoja 1 en `svg_output_path`.
+    opcionalmente escribe los SVG de todas las páginas en `svg_output_path` (y `_p2.svg` si hay anexo).
     """
-    outer_x = float(outer['x'])
-    outer_w = float(outer['w'])
-    safe_margin = max(float(margin or 0.0), 1e-3)
-
-    # Hoja 1: marco principal [outer_x - margin, outer_x + outer_w + margin]
-    # El módulo anexo en cad_geometry comienza en outer_x + outer_w + 2*margin,
-    # por lo que split_x separa limpiamente Hoja 1 y Anexo sin solapamiento.
-    split_x = outer_x + outer_w + safe_margin
-    pages_x_ranges = [(outer_x - safe_margin * 2.0, split_x)]
-
-    has_annex = float(extra_right_extent or 0.0) > 0.0
-    if has_annex:
-        annex_max_x = outer_x + outer_w + float(extra_right_extent) + safe_margin * 2.0
-        pages_x_ranges.append((split_x, annex_max_x))
+    pages_x_ranges = _compute_page_x_ranges(outer, margin, extra_right_extent)
 
     os.makedirs(os.path.dirname(os.path.abspath(pdf_output_path)), exist_ok=True)
     pdf_canvas = rl_canvas.Canvas(pdf_output_path, pagesize=(A3_WIDTH_PT, A3_HEIGHT_PT))
     pdf_canvas.setTitle('Plano Topografico Catastral GeoGis')
     pdf_canvas.setCreator('GeoGis CAD Engine (ezdxf + svglib + reportlab)')
 
-    svg_written = None
+    svg_files: List[str] = []
     rendered_pages = 0
 
     for idx, (min_x, max_x) in enumerate(pages_x_ranges):
         svg_str, _, _ = _render_region_to_svg(doc, msp, min_x, max_x, text_policy=TextPolicy.OUTLINE)
 
-        if idx == 0 and svg_output_path:
-            os.makedirs(os.path.dirname(os.path.abspath(svg_output_path)), exist_ok=True)
-            with open(svg_output_path, 'w', encoding='utf-8') as f_svg:
+        if svg_output_path:
+            out_svg = _page_svg_path(svg_output_path, idx)
+            os.makedirs(os.path.dirname(os.path.abspath(out_svg)), exist_ok=True)
+            with open(out_svg, 'w', encoding='utf-8') as f_svg:
                 f_svg.write(svg_str)
-            svg_written = svg_output_path
+            svg_files.append(out_svg)
 
         _draw_svg_page_on_canvas(pdf_canvas, svg_str)
         rendered_pages += 1
@@ -237,7 +286,8 @@ def render_doc_to_pdf(
     )
     return {
         'pdf_file': pdf_output_path,
-        'svg_file': svg_written,
+        'svg_file': svg_files[0] if svg_files else None,
+        'svg_files': svg_files,
         'pages': rendered_pages,
     }
 
@@ -250,12 +300,4 @@ def render_page1_to_svg(
     svg_output_path: str,
 ) -> str:
     """Genera únicamente el archivo SVG de la Hoja 1 (para PrintPreview)."""
-    outer_x = float(outer['x'])
-    outer_w = float(outer['w'])
-    safe_margin = max(float(margin or 0.0), 1e-3)
-    split_x = outer_x + outer_w + safe_margin
-    svg_str, _, _ = _render_region_to_svg(doc, msp, outer_x - safe_margin * 2.0, split_x, text_policy=TextPolicy.OUTLINE)
-    os.makedirs(os.path.dirname(os.path.abspath(svg_output_path)), exist_ok=True)
-    with open(svg_output_path, 'w', encoding='utf-8') as f_svg:
-        f_svg.write(svg_str)
-    return svg_output_path
+    return render_pages_to_svg(doc, msp, outer=outer, margin=margin, extra_right_extent=0.0, svg_output_path=svg_output_path)[0]

@@ -1167,7 +1167,7 @@ def main():
         doc.saveas(dxf_path)
 
     pdf_meta = None
-    svg_written = None
+    svg_files = []
 
     if output_format in ('pdf', 'both'):
         from dxf_to_pdf import render_doc_to_pdf
@@ -1180,10 +1180,17 @@ def main():
             pdf_output_path=pdf_path,
             svg_output_path=svg_path if include_svg else None,
         )
-        svg_written = pdf_meta.get('svg_file')
+        svg_files = pdf_meta.get('svg_files') or ([pdf_meta['svg_file']] if pdf_meta.get('svg_file') else [])
     elif include_svg:
-        from dxf_to_pdf import render_page1_to_svg
-        svg_written = render_page1_to_svg(doc, msp, outer=outer, margin=margin, svg_output_path=svg_path)
+        from dxf_to_pdf import render_pages_to_svg
+        svg_files = render_pages_to_svg(
+            doc,
+            msp,
+            outer=outer,
+            margin=margin,
+            extra_right_extent=extra_right_extent,
+            svg_output_path=svg_path,
+        )
 
     import gc
     gc.collect()
@@ -1202,8 +1209,10 @@ def main():
 
     if pdf_meta and pdf_meta.get('pages') is not None:
         resp['pages'] = pdf_meta['pages']
-    if svg_written and os.path.exists(svg_written):
-        resp['svg_file'] = svg_written
+    existing_svg_files = [p for p in svg_files if p and os.path.exists(p)]
+    if existing_svg_files:
+        resp['svg_file'] = existing_svg_files[0]
+        resp['svg_files'] = existing_svg_files
 
     print(json.dumps(resp))
         
