@@ -37,6 +37,7 @@ import { toPng } from 'html-to-image';
 import { jsPDF } from 'jspdf';
 import { useAppStore, type Parcel } from '@/lib/store';
 import { exportParcelToDXF } from '@/lib/exportDxf';
+import { exportParcelToPDF } from '@/lib/exportPdf';
 import { hasPermission, isDemoRole } from '@/src/types/auth';
 import { useContourStore } from './useContourStore';
 import {
@@ -585,18 +586,58 @@ export default function ContourPrintModal() {
     window.print();
   }, [isDemo, canPrint]);
 
+  const buildCadParcelObject = useCallback((): Parcel | null => {
+    if (!basePlan) return null;
+    return (
+      parcelMeta ?? {
+        id: basePlan.parcelId,
+        nombre: basePlan.parcelName,
+        fecha: new Date().toLocaleDateString('es-VE'),
+        area: basePlan.areaM2,
+        perim: basePlan.perimeterM,
+        ha: basePlan.areaHa,
+        geometryType: 'cerrada',
+        puntos: basePlan.vertices.map((v) => ({
+          id: v.id,
+          ok: true,
+          direction: basePlan.direction as any,
+          input: { id: v.id, este: v.este, norte: v.norte, alt: v.z },
+          result: { este: v.este, norte: v.norte, lat: v.lat, lng: v.lng, cota_regven: v.z, huso: basePlan.huso },
+        })),
+      }
+    );
+  }, [basePlan, parcelMeta]);
+
   const handleDownloadPdf = useCallback(async () => {
     if (!basePlan) return;
     if (isDemo || !canExportPdf) {
       toast.error('La exportación PDF está bloqueada para su rol.');
       return;
     }
+
+    // Modo Plano CAD (sin forzar ortofoto): PDF vectorial monocromático A3 idéntico al DXF
+    if (theme !== 'satellite') {
+      const parcelObj = buildCadParcelObject();
+      if (!parcelObj) return;
+      setExportingPdf(true);
+      try {
+        await exportParcelToPDF(parcelObj, hasContours ? data : null, {
+          includeContours: hasContours,
+          showDemGrid,
+          showIntermediateLabels,
+        });
+      } finally {
+        setExportingPdf(false);
+      }
+      return;
+    }
+
+    // Modo Ortofoto Satelital explícito: conserva exportación raster A3 de la vista satelital
     const sheet1El = document.getElementById('contour-print-sheet');
     if (!sheet1El) return;
 
     setExportingPdf(true);
     try {
-      // Validar autorización PDF con el backend (sin bloquear modo offline local si falla red)
       try {
         const res = await fetch('/api/export/pdf', {
           method: 'POST',
@@ -642,16 +683,16 @@ export default function ContourPrintModal() {
       const safeName = (basePlan.parcelName || 'PARCELA')
         .replace(/[^a-zA-Z0-9_-]+/g, '_')
         .toUpperCase();
-      const suffix = hasContours ? 'TOPO_OFICIAL_A3' : 'MENSURA_OFICIAL_A3';
+      const suffix = hasContours ? 'TOPO_SAT_A3' : 'MENSURA_SAT_A3';
       pdf.save(`${safeName}_${suffix}.pdf`);
-      toast.success(`PDF A3 Oficial (${safeName}_${suffix}.pdf) descargado`);
+      toast.success(`PDF Satelital A3 (${safeName}_${suffix}.pdf) descargado`);
     } catch (err: any) {
       console.error('[PDF Official Error]', err);
       toast.error(`Error generando PDF A3: ${err?.message || 'Error inesperado'}`);
     } finally {
       setExportingPdf(false);
     }
-  }, [basePlan, isDemo, canExportPdf, hasContours]);
+  }, [basePlan, isDemo, canExportPdf, theme, buildCadParcelObject, data, hasContours, showDemGrid, showIntermediateLabels]);
 
   const handleDownloadDxf = useCallback(async () => {
     if (!basePlan) return;
@@ -659,23 +700,8 @@ export default function ContourPrintModal() {
       toast.error('Exportación DXF oficial deshabilitada para su rol.');
       return;
     }
-    const parcelObj: Parcel =
-      parcelMeta ?? {
-        id: basePlan.parcelId,
-        nombre: basePlan.parcelName,
-        fecha: new Date().toLocaleDateString('es-VE'),
-        area: basePlan.areaM2,
-        perim: basePlan.perimeterM,
-        ha: basePlan.areaHa,
-        geometryType: 'cerrada',
-        puntos: basePlan.vertices.map((v) => ({
-          id: v.id,
-          ok: true,
-          direction: basePlan.direction as any,
-          input: { id: v.id, este: v.este, norte: v.norte, alt: v.z },
-          result: { este: v.este, norte: v.norte, lat: v.lat, lng: v.lng, cota_regven: v.z, huso: basePlan.huso },
-        })),
-      };
+    const parcelObj = buildCadParcelObject();
+    if (!parcelObj) return;
 
     setExportingDxf(true);
     try {
@@ -687,7 +713,7 @@ export default function ContourPrintModal() {
     } finally {
       setExportingDxf(false);
     }
-  }, [basePlan, parcelMeta, data, hasContours, showDemGrid, showIntermediateLabels, isDemo, canExportDxf]);
+  }, [basePlan, buildCadParcelObject, data, hasContours, showDemGrid, showIntermediateLabels, isDemo, canExportDxf]);
 
   if (!mounted || !printModalParcelId || !basePlan || !viewport) return null;
 
@@ -1013,7 +1039,11 @@ export default function ContourPrintModal() {
             onClick={handleDownloadPdf}
             disabled={exportingPdf}
             className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[10px] font-extrabold uppercase tracking-wider transition-colors shadow-lg shadow-emerald-500/20 disabled:opacity-50"
-            title="Descargar archivo PDF directo en formato oficial ISO A3 horizontal"
+            title={
+              theme === 'satellite'
+                ? 'Descargar PDF A3 con fondo satelital'
+                : 'Descargar PDF vectorial monocromático A3 idéntico al DXF oficial'
+            }
           >
             {exportingPdf ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileDown className="w-3.5 h-3.5" />}
             PDF (A3)

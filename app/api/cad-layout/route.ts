@@ -93,10 +93,13 @@ export async function POST(request: Request) {
     : path.resolve(process.cwd(), 'outputs');
 
   const key = dxfCacheKey(body, guard.canonicalRole, shouldWatermark);
-  const cached = await cacheGet<{ filename: string }>(key);
+  const cached = await cacheGet<{ filename: string; svgFilename?: string }>(key);
   if (cached) {
     const cachedPath = path.join(/*turbopackIgnore: true*/ outputsDir, cached.filename);
-    if (fs.existsSync(/*turbopackIgnore: true*/ cachedPath)) {
+    const cachedSvgOk = !body.includeSvg || (
+      cached.svgFilename && fs.existsSync(/*turbopackIgnore: true*/ path.join(/*turbopackIgnore: true*/ outputsDir, cached.svgFilename))
+    );
+    if (fs.existsSync(/*turbopackIgnore: true*/ cachedPath) && cachedSvgOk) {
       return NextResponse.json({
         status: 'success',
         watermarked: shouldWatermark,
@@ -104,6 +107,7 @@ export async function POST(request: Request) {
         file: `/api/download?file=${cached.filename}`,
         fileUrl: `/api/download?file=${cached.filename}`,
         dxfUrl: `/api/download?file=${cached.filename}`,
+        ...(cached.svgFilename ? { svgUrl: `/api/download?file=${cached.svgFilename}` } : {}),
         cache: 'hit',
       });
     }
@@ -159,6 +163,8 @@ export async function POST(request: Request) {
     const result = await runPythonScript(scriptPath, {
       template_path: templatePath,
       output_path: outputFilePath,
+      output_format: 'dxf',
+      include_svg: Boolean(body.includeSvg),
       payload: body,
       layout_config: body.layoutConfig || null,
       render_mode: body.renderMode || 'layout'
@@ -166,12 +172,16 @@ export async function POST(request: Request) {
 
     if (result.status === 'success') {
       const dxfPath = (result as any).dxf_file || result.file || outputFilePath;
+      const svgPath = (result as any).svg_file;
+      const hasSvg = Boolean(svgPath && fs.existsSync(/*turbopackIgnore: true*/ svgPath));
+      const svgFilename = hasSvg ? path.basename(svgPath) : undefined;
 
       if (fs.existsSync(/*turbopackIgnore: true*/ dxfPath)) {
         const dxfFilename = path.basename(dxfPath);
 
         await cacheSet(key, { 
           filename: dxfFilename,
+          ...(svgFilename ? { svgFilename } : {}),
         }, CACHE_TTL_DXF);
 
         return NextResponse.json({
@@ -181,6 +191,7 @@ export async function POST(request: Request) {
           file: `/api/download?file=${dxfFilename}`,
           fileUrl: `/api/download?file=${dxfFilename}`,
           dxfUrl: `/api/download?file=${dxfFilename}`,
+          ...(svgFilename ? { svgUrl: `/api/download?file=${svgFilename}` } : {}),
           cache: 'miss',
         });
       }

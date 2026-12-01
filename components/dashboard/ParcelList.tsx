@@ -27,6 +27,7 @@ import {
 import { cn } from '@/lib/utils';
 import { FileService } from '@/lib/file-service';
 import { exportParcelToDXF, exportProjectPolygonsToDXF, exportMultiParcelDXF, exportIntegratedMultiParcelDXF, exportUnifiedParcelDXF } from '@/lib/exportDxf';
+import { exportParcelToPDF, exportIntegratedMultiParcelPDF, exportUnifiedParcelPDF } from '@/lib/exportPdf';
 import { Parcel } from '@/lib/store';
 import ParcelEditModal from './ParcelEditModal';
 import ParcelSummaryModal from './ParcelSummaryModal';
@@ -157,6 +158,7 @@ export default function ParcelList() {
   const [tempName, setTempName] = useState('');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [exportingDxf, setExportingDxf] = useState<string | null>(null);
+  const [exportingPdf, setExportingPdf] = useState<string | null>(null);
   const [exportingKml, setExportingKml] = useState<string | null>(null);
   const [exportingTxt, setExportingTxt] = useState<string | null>(null);
   const [editingParcel, setEditingParcel] = useState<Parcel | null>(null);
@@ -229,6 +231,21 @@ export default function ParcelList() {
     }
   }, []);
 
+  const getParcelContourExportArgs = useCallback((parcelId: string) => {
+    const contourState = useContourStore.getState();
+    const activeContourData = contourState.visibleParcelIds.includes(parcelId)
+      ? contourState.contoursByParcelId[parcelId]
+      : null;
+    const contourOpts = activeContourData
+      ? {
+          includeContours: true,
+          showDemGrid: contourState.showMapGrid,
+          showIntermediateLabels: contourState.showIntermediateLabels,
+        }
+      : undefined;
+    return { activeContourData, contourOpts };
+  }, []);
+
   // ── Export DXF (Unificado: incluye curvas activas en el mismo plano oficial) ──
   const handleExportDxf = useCallback(async (parcel: Parcel) => {
     useAppStore.getState().setExportingState(true, 'DXF', 0);
@@ -237,21 +254,8 @@ export default function ParcelList() {
       const progressInterval = setInterval(() => {
         useAppStore.getState().setExportingState(true, 'DXF', useAppStore.getState().pdfProgress + 5);
       }, 200);
-      const contourState = useContourStore.getState();
-      const activeContourData = contourState.visibleParcelIds.includes(parcel.id)
-        ? contourState.contoursByParcelId[parcel.id]
-        : null;
-      await exportParcelToDXF(
-        parcel,
-        activeContourData,
-        activeContourData
-          ? {
-              includeContours: true,
-              showDemGrid: contourState.showMapGrid,
-              showIntermediateLabels: contourState.showIntermediateLabels,
-            }
-          : undefined
-      );
+      const { activeContourData, contourOpts } = getParcelContourExportArgs(parcel.id);
+      await exportParcelToDXF(parcel, activeContourData, contourOpts);
       clearInterval(progressInterval);
       useAppStore.getState().setExportingState(true, 'DXF', 100);
     } catch (err: any) {
@@ -262,7 +266,29 @@ export default function ParcelList() {
         useAppStore.getState().setExportingState(false);
       }, 1000);
     }
-  }, []);
+  }, [getParcelContourExportArgs]);
+
+  // ── Export PDF Vectorial Monocromático A3 (idéntico al plano DXF oficial) ──
+  const handleExportPdf = useCallback(async (parcel: Parcel) => {
+    useAppStore.getState().setExportingState(true, 'PDF', 0);
+    setExportingPdf(parcel.id);
+    try {
+      const progressInterval = setInterval(() => {
+        useAppStore.getState().setExportingState(true, 'PDF', useAppStore.getState().pdfProgress + 5);
+      }, 200);
+      const { activeContourData, contourOpts } = getParcelContourExportArgs(parcel.id);
+      await exportParcelToPDF(parcel, activeContourData, contourOpts);
+      clearInterval(progressInterval);
+      useAppStore.getState().setExportingState(true, 'PDF', 100);
+    } catch (err: any) {
+      toast.error(`Error al exportar PDF: ${err.message}`);
+    } finally {
+      setTimeout(() => {
+        setExportingPdf(null);
+        useAppStore.getState().setExportingState(false);
+      }, 1000);
+    }
+  }, [getParcelContourExportArgs]);
 
   // ── Export KML ────────────────────────────────────────────────────────────
   const handleExportKml = useCallback(async (parcel: Parcel) => {
@@ -341,6 +367,18 @@ export default function ParcelList() {
     await exportIntegratedMultiParcelDXF(name, selected);
   }, [selectedIds, savedParcels, projectMeta.nombre]);
 
+  const handleExportIntegratedMultiPdf = useCallback(async () => {
+    if (selectedIds.length === 0) return;
+    const selected = savedParcels.filter((p) => selectedIds.includes(p.id));
+    const name = projectMeta.nombre || 'PROYECTO_INTEGRADO';
+    useAppStore.getState().setExportingState(true, 'PDF', 20);
+    try {
+      await exportIntegratedMultiParcelPDF(name, selected);
+    } finally {
+      useAppStore.getState().setExportingState(false);
+    }
+  }, [selectedIds, savedParcels, projectMeta.nombre]);
+
   const handleExportMultiDxf = useCallback(async () => {
     if (selectedIds.length === 0) return;
     const selected = savedParcels.filter((p) => selectedIds.includes(p.id));
@@ -379,6 +417,21 @@ export default function ParcelList() {
     useAppStore.getState().setExportingState(true, 'DXF', 20);
     try {
       await exportUnifiedParcelDXF(name, selected);
+    } finally {
+      useAppStore.getState().setExportingState(false);
+    }
+  }, [selectedIds, savedParcels, projectMeta.nombre]);
+
+  const handleExportUnifiedPdf = useCallback(async () => {
+    if (selectedIds.length < 2) {
+      toast.error('Selecciona al menos 2 parcelas para exportar unificadas en PDF.');
+      return;
+    }
+    const selected = savedParcels.filter((p) => selectedIds.includes(p.id));
+    const name = projectMeta.nombre || 'PARCELA_UNIFICADA';
+    useAppStore.getState().setExportingState(true, 'PDF', 20);
+    try {
+      await exportUnifiedParcelPDF(name, selected);
     } finally {
       useAppStore.getState().setExportingState(false);
     }
@@ -531,6 +584,16 @@ export default function ParcelList() {
             <Printer className="w-3 h-3" />
             DXF Integrado
           </button>
+          {canExportPdf && (
+            <button
+              onClick={handleExportIntegratedMultiPdf}
+              title="Exportar plano PDF vectorial monocromático A3 integrado con cuadros de coordenadas"
+              className="flex items-center gap-1 px-2 py-1 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25 hover:text-emerald-200 rounded text-[10px] font-bold uppercase tracking-wider transition-colors border border-emerald-500/30"
+            >
+              <FileText className="w-3 h-3" />
+              PDF Integrado
+            </button>
+          )}
           {selectedIds.length >= 2 && (
             <>
               <button
@@ -549,6 +612,16 @@ export default function ParcelList() {
                 <Printer className="w-3 h-3 text-sky-400" />
                 DXF Unificado
               </button>
+              {canExportPdf && (
+                <button
+                  onClick={handleExportUnifiedPdf}
+                  title="Exportar plano PDF vectorial monocromático A3 del polígono unificado"
+                  className="flex items-center gap-1 px-2 py-1 bg-sky-500/20 text-sky-200 hover:bg-sky-500/30 hover:text-white rounded text-[10px] font-bold uppercase tracking-wider transition-colors border border-sky-400/35"
+                >
+                  <FileText className="w-3 h-3 text-sky-300" />
+                  PDF Unificado
+                </button>
+              )}
             </>
           )}
           <button
@@ -598,6 +671,7 @@ export default function ParcelList() {
           const parcelOpacity = parcel.hatchOpacity ?? hatchOpacity ?? 0.35;
           const isSelected = selectedIds.includes(parcel.id);
           const isExportingThisDxf = exportingDxf === parcel.id;
+          const isExportingThisPdf = exportingPdf === parcel.id;
           const isExportingThisKml = exportingKml === parcel.id;
           const actionsOpen = openActionsId === parcel.id;
           const hasContoursVisible = visibleContourIds.includes(parcel.id);
@@ -901,6 +975,21 @@ export default function ParcelList() {
                       <Printer className={cn('w-3 h-3', isExportingThisDxf && 'animate-spin')} />
                       <span className="text-[10px] font-extrabold uppercase tracking-wider">
                         {isExportingThisDxf ? '...' : 'DXF'}
+                      </span>
+                    </button>
+                  )}
+
+                  {/* PDF Vectorial A3 Monocromático — idéntico al plano DXF oficial ─ */}
+                  {canExportPdf && (
+                    <button
+                      onClick={() => handleExportPdf(parcel)}
+                      disabled={isExportingThisPdf}
+                      className="flex items-center gap-1 px-2 py-1 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 hover:text-emerald-300 rounded-md transition-all border border-emerald-500/25 shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
+                      title="Exportar plano PDF vectorial monocromático A3 idéntico al DXF"
+                    >
+                      <FileText className={cn('w-3 h-3', isExportingThisPdf && 'animate-spin')} />
+                      <span className="text-[10px] font-extrabold uppercase tracking-wider">
+                        {isExportingThisPdf ? '...' : 'PDF'}
                       </span>
                     </button>
                   )}

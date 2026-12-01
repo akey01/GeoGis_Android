@@ -387,6 +387,8 @@ def main():
             sys.exit(1)
             
         payload = payload_input
+        output_format = str(data.get('output_format') or payload.get('outputFormat') or 'dxf').lower()
+        include_svg = bool(data.get('include_svg') or payload.get('includeSvg') or False)
     except Exception as e:
         print(json.dumps({'status': 'error', 'message': f'Invalid input: {str(e)}'}))
         sys.exit(1)
@@ -1156,50 +1158,54 @@ def main():
     except Exception:
         pass
 
-    doc.saveas(output_path)
+    base_no_ext = os.path.splitext(output_path)[0]
+    dxf_path = output_path if output_path.lower().endswith('.dxf') else f"{base_no_ext}.dxf"
+    pdf_path = output_path if output_path.lower().endswith('.pdf') else f"{base_no_ext}.pdf"
+    svg_path = f"{base_no_ext}.svg"
+
+    if output_format in ('dxf', 'both') or (output_format != 'pdf' and output_path.lower().endswith('.dxf')):
+        doc.saveas(dxf_path)
+
+    pdf_meta = None
+    svg_written = None
+
+    if output_format in ('pdf', 'both'):
+        from dxf_to_pdf import render_doc_to_pdf
+        pdf_meta = render_doc_to_pdf(
+            doc,
+            msp,
+            outer=outer,
+            margin=margin,
+            extra_right_extent=extra_right_extent,
+            pdf_output_path=pdf_path,
+            svg_output_path=svg_path if include_svg else None,
+        )
+        svg_written = pdf_meta.get('svg_file')
+    elif include_svg:
+        from dxf_to_pdf import render_page1_to_svg
+        svg_written = render_page1_to_svg(doc, msp, outer=outer, margin=margin, svg_output_path=svg_path)
 
     import gc
     gc.collect()
 
-    # Retornar output_path (.dxf) limpio y 100% autónomo
-    print(json.dumps({
-        'status': 'success',
-        'file': output_path,
-        'dxf_file': output_path
-    }))
-    
-    # Persistencia desactivada: state/render_state.json se eliminó por I/O innecesario
-    # que además causaba errores de permisos en producción sin beneficio real.
+    resp = {'status': 'success'}
+    if output_format == 'pdf':
+        resp['file'] = pdf_path
+        resp['pdf_file'] = pdf_path
+    elif output_format == 'both':
+        resp['file'] = dxf_path
+        resp['dxf_file'] = dxf_path
+        resp['pdf_file'] = pdf_path
+    else:
+        resp['file'] = dxf_path
+        resp['dxf_file'] = dxf_path
 
-    # Generación SVG deshabilitada para producción
-    # svg_path = output_path.replace('.dxf', '.svg')
-    # try:
-    #     from ezdxf.addons.drawing import RenderContext, Frontend, layout, config
-    #     from ezdxf.addons.drawing.svg import SVGBackend
-    #     from ezdxf.addons.drawing.config import TextPolicy
-    #     ctx = RenderContext(doc)
-    #     ctx.set_current_layout(msp)
-    #     backend = SVGBackend()
-    #     svg_config = config.Configuration(
-    #         color_policy=config.ColorPolicy.COLOR,
-    #         background_policy=config.BackgroundPolicy.WHITE,
-    #         text_policy=TextPolicy.OUTLINE,
-    #         show_defpoints=False,
-    #     )
-    #     frontend = Frontend(ctx, backend, config=svg_config)
-    #     frontend.draw_layout(msp)
-    #     bounds = frontend.estimate_bounding_box()
-    #     page = layout.Page(
-    #         width=float(bounds.size.x),
-    #         height=float(bounds.size.y),
-    #         units=layout.Units.mm,
-    #         margins=layout.Margins(0, 0, 0, 0),
-    #     )
-    #     with open(svg_path, 'w', encoding='utf-8') as f:
-    #         f.write(backend.get_string(page))
-    #     print(json.dumps({'status': 'success', 'file': output_path, 'svg_file': svg_path}))
-    # except Exception as e:
-    #     print(json.dumps({'status': 'success', 'file': output_path, 'warning': f'SVG generation failed: {e}'}))
+    if pdf_meta and pdf_meta.get('pages') is not None:
+        resp['pages'] = pdf_meta['pages']
+    if svg_written and os.path.exists(svg_written):
+        resp['svg_file'] = svg_written
+
+    print(json.dumps(resp))
         
     
 if __name__ == '__main__':

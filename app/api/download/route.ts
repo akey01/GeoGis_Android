@@ -61,6 +61,8 @@ export async function GET(request: NextRequest) {
       let contentType = 'application/octet-stream';
       if (sanitizedFilename.endsWith('.svg')) {
         contentType = 'image/svg+xml';
+      } else if (sanitizedFilename.endsWith('.pdf')) {
+        contentType = 'application/pdf';
       } else if (sanitizedFilename.endsWith('.dxf')) {
         contentType = 'application/dxf';
       } else if (sanitizedFilename.endsWith('.zip')) {
