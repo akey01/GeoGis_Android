@@ -10,6 +10,7 @@ except Exception:
     class TextEntityAlignment:
         LEFT = _const.TEXT_ALIGNMENT_LEFT
         MIDDLE_CENTER = _const.TEXT_ALIGNMENT_MIDDLE_CENTER
+        MIDDLE_RIGHT = _const.TEXT_ALIGNMENT_MIDDLE_RIGHT
 
 
 def _ascii_clean(value, fallback=''):
@@ -1723,6 +1724,17 @@ def render_adaptive_construction_tables(
 
     _draw_rect(msp, annex_outer_x, annex_outer_y, annex_outer_w, annex_outer_h, thickness=0.0, layer='MARCO')
     _draw_rect(msp, annex_inner_x, annex_inner_y, annex_inner_w, annex_inner_h, thickness=frame_thickness, layer='MARCO')
+
+    if getattr(msp, 'doc', None) is not None and 'COPYRIGHT' not in msp.doc.layers:
+        msp.doc.layers.new('COPYRIGHT', dxfattribs={'color': 8})
+    annex_copy_h = min(text_h * 0.55, margin * 0.42)
+    msp.add_text(
+        '© 2026 GeoGIS v.6',
+        dxfattribs={'height': annex_copy_h, 'layer': 'COPYRIGHT', 'style': text_style},
+    ).set_placement(
+        (annex_inner_x + annex_inner_w, annex_outer_y + margin * 0.5),
+        align=TextEntityAlignment.MIDDLE_RIGHT,
+    )
 
     title_band_h = table_unit * 4.0
     _draw_line(

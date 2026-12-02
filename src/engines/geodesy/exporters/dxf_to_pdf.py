@@ -156,6 +156,8 @@ class _MonochromeCtbFrontend(Frontend):
             properties.color = '#e6e6e6'
         elif layer == 'DEMO_WATERMARK_GEOTRANSFORMER':
             properties.color = '#999999'
+        elif layer == 'COPYRIGHT':
+            properties.color = '#555555'
         elif layer in ('GRILLA', 'MALLA_DEM', 'NODOS_DEM'):
             properties.color = '#777777'
         elif layer == 'CURVAS_INTERMEDIAS':
@@ -176,6 +178,8 @@ class _MonochromeCtbFrontend(Frontend):
             properties.lineweight = max(lw, 0.15) if lw > 0.0 else 0.15
         elif layer == 'CURVAS_INTERMEDIAS':
             properties.lineweight = 0.13
+        elif layer == 'COPYRIGHT':
+            properties.lineweight = 0.12
         elif layer in ('GRILLA', 'MALLA_DEM', 'NODOS_DEM'):
             properties.lineweight = 0.10
 

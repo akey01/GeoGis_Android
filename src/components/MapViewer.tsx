@@ -28,6 +28,7 @@ import Translate from 'ol/interaction/Translate';
 import { defaults as defaultInteractions, MouseWheelZoom } from 'ol/interaction';
 import Feature from 'ol/Feature';
 import { Polygon, LineString, MultiPoint } from 'ol/geom';
+import GeoGisCopyright from '@/components/ui/GeoGisCopyright';
 import { transform, get as getProjection, toLonLat } from 'ol/proj';
 import { Style, Fill, Stroke, Text, Circle as CircleStyle } from 'ol/style';
 import type { Coordinate } from 'ol/coordinate';
@@ -2051,6 +2052,9 @@ export default function MapViewer({ className }: MapViewerProps) {
           <span ref={norteRef} className="text-[#4edea3]">N ---.- m</span>
         </div>
       </div>
+
+      {/* Marca discreta de derechos de autor en visor (incluido modo satelital) */}
+      <GeoGisCopyright variant="map" className="absolute bottom-3 right-3 z-10" />
 
       {/* Predio Dibujado Temporalmente */}
       {lastDrawnUTM && (

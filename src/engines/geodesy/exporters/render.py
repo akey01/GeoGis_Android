@@ -16,6 +16,7 @@ except Exception:
     class TextEntityAlignment:
         LEFT = _const.TEXT_ALIGNMENT_LEFT
         MIDDLE_CENTER = _const.TEXT_ALIGNMENT_MIDDLE_CENTER
+        MIDDLE_RIGHT = _const.TEXT_ALIGNMENT_MIDDLE_RIGHT
 # Configure ezdxf to locate SHX font files
 ezdxf.options.support_dir = str(Path(__file__).parent / "fonts")
 print(f"[DB] DXF Support Dir set to: {ezdxf.options.support_dir}", file=sys.stderr)
@@ -81,6 +82,7 @@ def validate_layers(doc):
         'GRILLA': 8,
         'COTAS': 230,
         'NOTAS': 7,
+        'COPYRIGHT': 8,
     }
     for layer_name, color in required_layers.items():
         if layer_name not in doc.layers:
@@ -1145,6 +1147,18 @@ def main():
             'VERSION DEMO - SIN VALIDEZ OFICIAL',
             rotation=30, layer=wm_layer, style=text_style
         )
+
+    # ================= 9. MARCA DE DERECHOS DE AUTOR (CAPA COPYRIGHT) ================= //
+    if 'COPYRIGHT' not in doc.layers:
+        doc.layers.new('COPYRIGHT', dxfattribs={'color': 8})
+    copy_h = min(text_h * 0.55, margin * 0.42)
+    msp.add_text(
+        '© 2026 GeoGIS v.6',
+        dxfattribs={'height': copy_h, 'layer': 'COPYRIGHT', 'style': text_style},
+    ).set_placement(
+        (inner['x'] + inner['w'], outer['y'] + margin * 0.5),
+        align=TextEntityAlignment.MIDDLE_RIGHT,
+    )
 
     ext_min = (outer['x'] - margin, outer['y'] - margin, 0.0)
     ext_max = (outer['x'] + outer['w'] + extra_right_extent + margin, outer['y'] + outer['h'] + margin, 0.0)

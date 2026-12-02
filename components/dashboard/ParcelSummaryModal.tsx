@@ -2,6 +2,7 @@
 
 import React, { useState, useMemo } from 'react';
 import { Parcel } from '@/lib/store';
+import GeoGisCopyright from '@/components/ui/GeoGisCopyright';
 import {
   processParcelForSummary,
   generateParcelSummaryText,
@@ -312,6 +313,10 @@ export default function ParcelSummaryModal({
               </div>
             </div>
           )}
+
+          <div className="mt-3 pt-2 border-t border-slate-800/60 print:border-slate-300 flex justify-end">
+            <GeoGisCopyright variant="footer" />
+          </div>
         </div>
 
         {/* ── Footer de Acciones ─────────────────────────────────────────── */}

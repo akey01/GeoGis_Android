@@ -40,6 +40,7 @@ import {
   type LiveGnssFix,
   type SyncedProject,
 } from './data/fieldData';
+import GeoGisCopyright from '@/components/ui/GeoGisCopyright';
 
 interface ProjectMapScreenProps {
   project: SyncedProject | null;
@@ -1053,6 +1054,9 @@ export default function ProjectMapScreen({
             </div>
           )}
         </div>
+
+        {/* Marca discreta de derechos de autor en visor móvil (incluido modo satelital) */}
+        <GeoGisCopyright variant="map" className="absolute bottom-0.5 right-3 z-20 text-[8px] py-0" />
 
         {/* Multi-Parcel Project Explorer Drawer (like Desktop ParcelList) */}
         {showParcelDrawer && (
