@@ -39,7 +39,7 @@ import type RenderEvent from 'ol/render/Event';
 import type { FeatureLike } from 'ol/Feature';
 import { toast } from 'react-hot-toast';
 import { cn } from '@/lib/utils';
-import { Move, Crosshair, X, Maximize2, Mountain, Navigation } from 'lucide-react';
+import { Move, Crosshair, X, Maximize2, Mountain, Navigation, FileText } from 'lucide-react';
 import TacticalMapRail, { type TacticalPopoverType } from '@/src/components/map/TacticalMapRail';
 import { useMeasureTool } from '@/src/components/map/measure/useMeasureTool';
 import { useMeasureStore } from '@/src/components/map/measure/useMeasureStore';
@@ -47,6 +47,7 @@ import { useContourLayer } from '@/src/components/map/contours/useContourLayer';
 import { useContourStore } from '@/src/components/map/contours/useContourStore';
 import ContourMapHUD from '@/src/components/map/contours/ContourMapHUD';
 import ContourPrintModal from '@/src/components/map/contours/ContourPrintModal';
+import AclaratoriaModal from '@/components/AclaratoriaModal';
 
 // ── Proj4 + Registro Oficial IGVSB (REGVEN GRS80 y PSAD56 La Canoa) ──────────
 import proj4 from 'proj4';
@@ -319,6 +320,7 @@ export default function MapViewer({ className }: MapViewerProps) {
   const [calibRealUTM, setCalibRealUTM] = useState<{ e: number; n: number } | null>(null);
   const [mapZoom, setMapZoom] = useState<number>(7);
   const [scaleInfo, setScaleInfo] = useState<{ denom: number; meters: number }>({ denom: 500000, meters: 10000 });
+  const [aclaratoriaParcel, setAclaratoriaParcel] = useState<Parcel | null>(null);
 
   // ── Subscripción a useAppStore ─────────────────────────────────────────────
   const savedParcels = useAppStore((s) => s.savedParcels);
@@ -1865,6 +1867,18 @@ export default function MapViewer({ className }: MapViewerProps) {
         const name = parcel?.nombre || (targetId === 'active' ? 'Parcela Activa (En Cálculo)' : 'Parcela');
         const color = parcel?.hatchColor || '#4cd7f6';
         const isMovableThis = mapTool === 'move' || movableParcelIds.includes(targetId);
+        const targetParcel: Parcel | null =
+          parcel ??
+          (targetId === 'active' && results.length >= 3
+            ? {
+                id: 'active',
+                nombre: 'Parcela Activa',
+                fecha: new Date().toISOString(),
+                puntos: results,
+                geometryType: geometryType,
+              }
+            : null);
+        const hasValidPolygon = Boolean(targetParcel && (targetParcel.puntos?.length ?? 0) >= 3);
 
         return (
           <div className="absolute top-14 left-3 z-20 max-w-sm bg-[#191f2f]/95 backdrop-blur-xl border border-[#2f3445] rounded-xl p-3 shadow-2xl shadow-black/70 animate-in fade-in slide-in-from-top-2 duration-200">
@@ -1912,19 +1926,7 @@ export default function MapViewer({ className }: MapViewerProps) {
                 Centrar
               </button>
 
-              {(() => {
-                const targetParcel: Parcel | null =
-                  parcel ??
-                  (targetId === 'active' && results.length >= 3
-                    ? {
-                        id: 'active',
-                        nombre: 'Parcela Activa',
-                        fecha: new Date().toISOString(),
-                        puntos: results,
-                        geometryType: geometryType,
-                      }
-                    : null);
-                if (!targetParcel || (targetParcel.puntos?.length ?? 0) < 3) return null;
+              {hasValidPolygon && targetParcel && (() => {
                 const hasC = contourVisibleIds.includes(targetParcel.id);
                 const isLoadC = contourLoadingIds.includes(targetParcel.id);
                 return (
@@ -1945,6 +1947,17 @@ export default function MapViewer({ className }: MapViewerProps) {
                 );
               })()}
             </div>
+
+            {hasValidPolygon && targetParcel && (
+              <button
+                onClick={() => setAclaratoriaParcel(targetParcel)}
+                className="mt-1.5 w-full flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg text-[11px] font-bold bg-[#1E3A5F] hover:bg-[#274b7a] text-sky-100 border border-sky-400/30 transition-colors"
+                title="Generar Informe Técnico Municipal de Aclaratoria de Linderos (Word / PDF SAREN)"
+              >
+                <FileText className="w-3.5 h-3.5 text-sky-300" />
+                Generar Aclaratoria Técnica
+              </button>
+            )}
           </div>
         );
       })()}
@@ -1952,6 +1965,11 @@ export default function MapViewer({ className }: MapViewerProps) {
       {/* ── HUD Altimétrico y Modal Imprimible de Curvas de Nivel ────────────── */}
       <ContourMapHUD />
       <ContourPrintModal />
+      <AclaratoriaModal
+        isOpen={Boolean(aclaratoriaParcel)}
+        parcel={aclaratoriaParcel}
+        onClose={() => setAclaratoriaParcel(null)}
+      />
 
       {/* ── Micro-HUD Táctico Superior Derecho: Norte y Escala (estilo Android) ─ */}
       <div className="absolute top-3 right-3 flex flex-col items-end gap-1.5 z-20 pointer-events-auto">

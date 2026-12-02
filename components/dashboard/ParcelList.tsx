@@ -31,6 +31,7 @@ import { exportParcelToPDF, exportIntegratedMultiParcelPDF, exportUnifiedParcelP
 import { Parcel } from '@/lib/store';
 import ParcelEditModal from './ParcelEditModal';
 import ParcelSummaryModal from './ParcelSummaryModal';
+import AclaratoriaModal from '@/components/AclaratoriaModal';
 import { exportParcelSummaryExcel } from '@/lib/parcel-summary';
 import { saveProject } from '@/app/actions/projectActions';
 import { hasPermission, isDemoRole } from '@/src/types/auth';
@@ -165,6 +166,7 @@ export default function ParcelList() {
   const [openActionsId, setOpenActionsId] = useState<string | null>(null);
   const [summaryModalOpen, setSummaryModalOpen] = useState(false);
   const [summaryParcels, setSummaryParcels] = useState<Parcel[]>([]);
+  const [aclaratoriaParcel, setAclaratoriaParcel] = useState<Parcel | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
 
   useEffect(() => {
@@ -175,6 +177,7 @@ export default function ParcelList() {
       setOpenActionsId(null);
       setSummaryModalOpen(false);
       setSummaryParcels([]);
+      setAclaratoriaParcel(null);
       setSearchQuery('');
     }
   }, [savedParcels.length]);
@@ -943,7 +946,7 @@ export default function ParcelList() {
                             openOfficialPlanModal(parcel, huso, effectiveDirection, hasContoursVisible);
                           }}
                           disabled={isLoadingContours || !canComputeContours}
-                          className="flex items-center gap-2.5 w-full px-3 py-2.5 hover:bg-slate-800/80 transition-colors group disabled:opacity-45 disabled:cursor-not-allowed"
+                          className="flex items-center gap-2.5 w-full px-3 py-2.5 hover:bg-slate-800/80 transition-colors group border-b border-slate-800/50 disabled:opacity-45 disabled:cursor-not-allowed"
                           title={
                             !canComputeContours
                               ? 'Requiere poligonal cerrada (mínimo 3 vértices)'
@@ -958,6 +961,31 @@ export default function ParcelList() {
                               {isLoadingContours ? 'Calculando DEM...' : 'Plano Oficial (PDF / DXF)'}
                             </span>
                             <span className="text-[8px] text-slate-500 font-mono">Formato IGVSB A3 · Mensura + Curvas</span>
+                          </div>
+                        </button>
+
+                        {/* Informe Técnico Municipal de Aclaratoria (Word / PDF SAREN) */}
+                        <button
+                          onClick={() => {
+                            setOpenActionsId(null);
+                            setAclaratoriaParcel(parcel);
+                          }}
+                          disabled={!canComputeContours}
+                          className="flex items-center gap-2.5 w-full px-3 py-2.5 hover:bg-slate-800/80 transition-colors group disabled:opacity-45 disabled:cursor-not-allowed"
+                          title={
+                            !canComputeContours
+                              ? 'Requiere poligonal cerrada (mínimo 3 vértices)'
+                              : 'Generar Informe Técnico Municipal de Aclaratoria (Word / PDF SAREN)'
+                          }
+                        >
+                          <div className="flex items-center justify-center w-6 h-6 rounded-md bg-sky-500/15 border border-sky-500/30 shrink-0">
+                            <FileText className="w-3 h-3 text-sky-300" />
+                          </div>
+                          <div className="flex flex-col text-left">
+                            <span className="text-[10px] font-extrabold uppercase tracking-wider text-sky-300 group-hover:text-sky-200 leading-tight">
+                              Generar Aclaratoria Técnica
+                            </span>
+                            <span className="text-[8px] text-slate-500 font-mono">Word (.docx) + PDF · Catastro / SAREN</span>
                           </div>
                         </button>
                       </div>
@@ -991,6 +1019,18 @@ export default function ParcelList() {
                       <span className="text-[10px] font-extrabold uppercase tracking-wider">
                         {isExportingThisPdf ? '...' : 'PDF'}
                       </span>
+                    </button>
+                  )}
+
+                  {/* Aclaratoria Técnica Municipal (Word / PDF SAREN) ─ */}
+                  {canComputeContours && (
+                    <button
+                      onClick={() => setAclaratoriaParcel(parcel)}
+                      className="flex items-center gap-1 px-2 py-1 bg-[#1E3A5F]/70 hover:bg-[#1E3A5F] text-sky-200 hover:text-white rounded-md transition-all border border-sky-400/30 shrink-0"
+                      title="Generar Aclaratoria Técnica Municipal (Word / PDF SAREN)"
+                    >
+                      <FileText className="w-3 h-3" />
+                      <span className="text-[10px] font-extrabold uppercase tracking-wider">Aclaratoria</span>
                     </button>
                   )}
 
@@ -1059,6 +1099,13 @@ export default function ParcelList() {
           projectTitle={projectMeta.nombre || 'PROYECTO'}
         />
       )}
+
+      {/* Modal Informe Técnico Municipal de Aclaratoria */}
+      <AclaratoriaModal
+        isOpen={Boolean(aclaratoriaParcel)}
+        parcel={aclaratoriaParcel}
+        onClose={() => setAclaratoriaParcel(null)}
+      />
     </div>
   );
 }
