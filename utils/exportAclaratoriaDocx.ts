@@ -10,6 +10,7 @@ import {
   ShadingType,
   Table,
   TableCell,
+  TableLayoutType,
   TableRow,
   TextRun,
   VerticalAlign,
@@ -18,12 +19,16 @@ import {
 import type { AclaratoriaCatastralData, CardinalOrientation } from '@/types/aclaratoria';
 import { formatFormalDateVE } from '@/utils/aclaratoriaCalculations';
 
+const WHITE = 'FFFFFF';
 const NAVY = '1E3A5F';
 const NAVY_TINT = 'EFF6FF';
 const ZEBRA = 'F8FAFC';
 const BORDER_COLOR = 'CBD5E1';
 const TEXT_DARK = '1E293B';
 const TEXT_MUTED = '64748B';
+
+/** Ancho útil en twips (DXA) para carta vertical con márgenes izq/der de 1000 DXA: 12240 - 2000 = 10240. */
+const PAGE_CONTENT_DXA = 10240;
 
 const SUBTLE_BORDER = {
   style: BorderStyle.SINGLE,
@@ -34,7 +39,7 @@ const SUBTLE_BORDER = {
 const NO_BORDER = {
   style: BorderStyle.NONE,
   size: 0,
-  color: 'FFFFFF',
+  color: WHITE,
 } as const;
 
 const CELL_BORDERS = {
@@ -42,6 +47,13 @@ const CELL_BORDERS = {
   bottom: SUBTLE_BORDER,
   left: SUBTLE_BORDER,
   right: SUBTLE_BORDER,
+};
+
+const NO_BORDERS = {
+  top: NO_BORDER,
+  bottom: NO_BORDER,
+  left: NO_BORDER,
+  right: NO_BORDER,
 };
 
 function fmt3(v: number): string {
@@ -58,7 +70,7 @@ function fmt4(v: number): string {
 
 function sectionTitle(text: string): Paragraph {
   return new Paragraph({
-    spacing: { before: 240, after: 100 },
+    spacing: { before: 220, after: 100 },
     border: {
       bottom: { style: BorderStyle.SINGLE, size: 8, color: NAVY },
     },
@@ -66,7 +78,7 @@ function sectionTitle(text: string): Paragraph {
       new TextRun({
         text,
         bold: true,
-        size: 22,
+        size: 20,
         color: NAVY,
         font: 'Calibri',
       }),
@@ -74,22 +86,46 @@ function sectionTitle(text: string): Paragraph {
   });
 }
 
-function headerCell(text: string, widthPct: number, align: (typeof AlignmentType)[keyof typeof AlignmentType] = AlignmentType.LEFT): TableCell {
+function sectionTitleCompact(text: string): Paragraph {
+  return new Paragraph({
+    spacing: { before: 80, after: 80 },
+    border: {
+      bottom: { style: BorderStyle.SINGLE, size: 8, color: NAVY },
+    },
+    children: [
+      new TextRun({
+        text,
+        bold: true,
+        size: 18,
+        color: NAVY,
+        font: 'Calibri',
+      }),
+    ],
+  });
+}
+
+function headerCell(
+  text: string,
+  widthDxa: number,
+  align: (typeof AlignmentType)[keyof typeof AlignmentType] = AlignmentType.LEFT,
+  fontSize = 17,
+): TableCell {
   return new TableCell({
-    width: { size: widthPct, type: WidthType.PERCENTAGE },
+    width: { size: widthDxa, type: WidthType.DXA },
     shading: { fill: NAVY, type: ShadingType.CLEAR, color: 'auto' },
     verticalAlign: VerticalAlign.CENTER,
-    margins: { top: 80, bottom: 80, left: 100, right: 100 },
+    margins: { top: 75, bottom: 75, left: 90, right: 90 },
     borders: CELL_BORDERS,
     children: [
       new Paragraph({
         alignment: align,
+        spacing: { before: 0, after: 0 },
         children: [
           new TextRun({
             text,
             bold: true,
-            size: 18,
-            color: 'FFFFFF',
+            size: fontSize,
+            color: WHITE,
             font: 'Calibri',
           }),
         ],
@@ -100,7 +136,7 @@ function headerCell(text: string, widthPct: number, align: (typeof AlignmentType
 
 function bodyCell(
   text: string,
-  widthPct: number,
+  widthDxa: number,
   options?: {
     bold?: boolean;
     align?: (typeof AlignmentType)[keyof typeof AlignmentType];
@@ -110,20 +146,22 @@ function bodyCell(
     size?: number;
   },
 ): TableCell {
+  const fillColor = options?.fill ?? WHITE;
   return new TableCell({
-    width: { size: widthPct, type: WidthType.PERCENTAGE },
-    shading: options?.fill ? { fill: options.fill, type: ShadingType.CLEAR, color: 'auto' } : undefined,
+    width: { size: widthDxa, type: WidthType.DXA },
+    shading: { fill: fillColor, type: ShadingType.CLEAR, color: 'auto' },
     verticalAlign: VerticalAlign.CENTER,
-    margins: { top: 65, bottom: 65, left: 100, right: 100 },
+    margins: { top: 60, bottom: 60, left: 90, right: 90 },
     borders: CELL_BORDERS,
     children: [
       new Paragraph({
         alignment: options?.align ?? AlignmentType.LEFT,
+        spacing: { before: 0, after: 0 },
         children: [
           new TextRun({
             text: text || '—',
             bold: Boolean(options?.bold),
-            size: options?.size ?? 18,
+            size: options?.size ?? 17,
             color: options?.color ?? TEXT_DARK,
             font: options?.font ?? 'Calibri',
           }),
@@ -133,45 +171,56 @@ function bodyCell(
   });
 }
 
-function kvRow(label1: string, val1: string, label2: string, val2: string, shaded = false): TableRow {
-  const fill = shaded ? ZEBRA : undefined;
+function kvRow(
+  label1: string,
+  val1: string,
+  label2: string,
+  val2: string,
+  colWidths: [number, number, number, number],
+  shaded = false,
+): TableRow {
+  const fill = shaded ? ZEBRA : WHITE;
   return new TableRow({
     children: [
-      bodyCell(label1, 22, { bold: true, fill: NAVY_TINT, color: NAVY, size: 17 }),
-      bodyCell(val1, 28, { fill, size: 17 }),
-      bodyCell(label2, 22, { bold: true, fill: NAVY_TINT, color: NAVY, size: 17 }),
-      bodyCell(val2, 28, { fill, size: 17 }),
+      bodyCell(label1, colWidths[0], { bold: true, fill: NAVY_TINT, color: NAVY, size: 16 }),
+      bodyCell(val1, colWidths[1], { fill, size: 16 }),
+      bodyCell(label2, colWidths[2], { bold: true, fill: NAVY_TINT, color: NAVY, size: 16 }),
+      bodyCell(val2, colWidths[3], { fill, size: 16 }),
     ],
   });
 }
 
-function buildCoordTable(
+function buildCoordTableDxa(
   headers: [string, string, string],
   vertices: Array<{ id: string; este: number; norte: number }>,
+  colWidths: [number, number, number],
 ): Table {
+  const totalWidth = colWidths[0] + colWidths[1] + colWidths[2];
   const rows: TableRow[] = [
     new TableRow({
       tableHeader: true,
       children: [
-        headerCell(headers[0], 24, AlignmentType.CENTER),
-        headerCell(headers[1], 38, AlignmentType.RIGHT),
-        headerCell(headers[2], 38, AlignmentType.RIGHT),
+        headerCell(headers[0], colWidths[0], AlignmentType.CENTER, 16),
+        headerCell(headers[1], colWidths[1], AlignmentType.RIGHT, 16),
+        headerCell(headers[2], colWidths[2], AlignmentType.RIGHT, 16),
       ],
     }),
-    ...vertices.map(
-      (v, idx) =>
-        new TableRow({
-          children: [
-            bodyCell(v.id, 24, { bold: true, align: AlignmentType.CENTER, fill: idx % 2 === 1 ? ZEBRA : undefined, font: 'Consolas', size: 18 }),
-            bodyCell(fmt3(v.este), 38, { align: AlignmentType.RIGHT, fill: idx % 2 === 1 ? ZEBRA : undefined, font: 'Consolas', size: 18 }),
-            bodyCell(fmt3(v.norte), 38, { align: AlignmentType.RIGHT, fill: idx % 2 === 1 ? ZEBRA : undefined, font: 'Consolas', size: 18 }),
-          ],
-        }),
-    ),
+    ...vertices.map((v, idx) => {
+      const rowFill = idx % 2 === 1 ? ZEBRA : WHITE;
+      return new TableRow({
+        children: [
+          bodyCell(v.id, colWidths[0], { bold: true, align: AlignmentType.CENTER, fill: rowFill, font: 'Consolas', size: 16 }),
+          bodyCell(fmt3(v.este), colWidths[1], { align: AlignmentType.RIGHT, fill: rowFill, font: 'Consolas', size: 16 }),
+          bodyCell(fmt3(v.norte), colWidths[2], { align: AlignmentType.RIGHT, fill: rowFill, font: 'Consolas', size: 16 }),
+        ],
+      });
+    }),
   ];
 
   return new Table({
-    width: { size: 100, type: WidthType.PERCENTAGE },
+    width: { size: totalWidth, type: WidthType.DXA },
+    layout: TableLayoutType.FIXED,
+    columnWidths: colWidths,
     rows,
   });
 }
@@ -229,106 +278,163 @@ export function buildAclaratoriaDocxDocument(data: AclaratoriaCatastralData): Do
     .filter(Boolean)
     .join(', ');
 
+  const identCols: [number, number, number, number] = [2250, 2870, 2250, 2870];
   const identTable = new Table({
-    width: { size: 100, type: WidthType.PERCENTAGE },
+    width: { size: PAGE_CONTENT_DXA, type: WidthType.DXA },
+    layout: TableLayoutType.FIXED,
+    columnWidths: identCols,
     rows: [
-      kvRow('Denominación / Parcela', inmueble.denominacion, 'Código Catastral (SUNAC)', inmueble.codigoCatastral || 'En trámite', false),
-      kvRow('Propietario / Solicitante', inmueble.propietario || '—', 'Cédula / RIF', inmueble.cedulaRif || '—', true),
-      kvRow('Ubicación', ubicacionCompleta || '—', 'Cabida Documental', `${fmt2(inmueble.cabidaDocumentalM2)} m² (${fmt4(inmueble.cabidaDocumentalM2 / 10000)} ha)`, false),
-      kvRow('Oficina de Registro', inmueble.oficinaRegistro || '—', 'Fecha Protocolización', inmueble.fechaRegistro || '—', true),
-      kvRow('N° / Folio / Protocolo', `N° ${inmueble.numeroRegistro || '—'} · Fol. ${inmueble.folio || '—'} · Prot. ${inmueble.protocolo || '—'}`, 'Tomo / Matrícula', `Tomo ${inmueble.tomo || '—'} · Mat. ${inmueble.matricula || '—'}`, false),
+      kvRow('Denominación / Parcela', inmueble.denominacion, 'Código Catastral (SUNAC)', inmueble.codigoCatastral || 'En trámite', identCols, false),
+      kvRow('Propietario / Solicitante', inmueble.propietario || '—', 'Cédula / RIF', inmueble.cedulaRif || '—', identCols, true),
+      kvRow('Ubicación', ubicacionCompleta || '—', 'Cabida Documental', `${fmt2(inmueble.cabidaDocumentalM2)} m² (${fmt4(inmueble.cabidaDocumentalM2 / 10000)} ha)`, identCols, false),
+      kvRow('Oficina de Registro', inmueble.oficinaRegistro || '—', 'Fecha Protocolización', inmueble.fechaRegistro || '—', identCols, true),
+      kvRow('N° / Folio / Protocolo', `N° ${inmueble.numeroRegistro || '—'} · Fol. ${inmueble.folio || '—'} · Prot. ${inmueble.protocolo || '—'}`, 'Tomo / Matrícula', `Tomo ${inmueble.tomo || '—'} · Mat. ${inmueble.matricula || '—'}`, identCols, false),
     ],
   });
 
-  const tabla1 = buildCoordTable(
+  const coordColWidths: [number, number, number] = [960, 2000, 2000]; // 4960 DXA cada tabla
+  const tabla1 = buildCoordTableDxa(
     ['Vértice', 'Este Documental (m)', 'Norte Documental (m)'],
     geodesia.verticesOriginales,
+    coordColWidths,
   );
 
-  const tabla2 = buildCoordTable(
+  const tabla2 = buildCoordTableDxa(
     ['Vértice', `Este REGVEN Z${geodesia.huso}N (m)`, `Norte REGVEN Z${geodesia.huso}N (m)`],
     geodesia.verticesRegven,
+    coordColWidths,
   );
 
-  const linderosTable = new Table({
-    width: { size: 100, type: WidthType.PERCENTAGE },
-    rows: [
-      new TableRow({
-        tableHeader: true,
-        children: [
-          headerCell('Orient.', 11, AlignmentType.CENTER),
-          headerCell('Tramo', 14, AlignmentType.CENTER),
-          headerCell('Dist. (m)', 12, AlignmentType.RIGHT),
-          headerCell('Azimut', 15, AlignmentType.CENTER),
-          headerCell('Rumbo', 18, AlignmentType.CENTER),
-          headerCell('Colindante Actual', 30, AlignmentType.LEFT),
-        ],
-      }),
-      ...geodesia.linderos.map(
-        (l, idx) =>
-          new TableRow({
-            children: [
-              bodyCell(l.orientacion, 11, { bold: true, align: AlignmentType.CENTER, fill: idx % 2 === 1 ? ZEBRA : undefined, color: NAVY, size: 16 }),
-              bodyCell(l.label, 14, { bold: true, align: AlignmentType.CENTER, fill: idx % 2 === 1 ? ZEBRA : undefined, font: 'Consolas', size: 16 }),
-              bodyCell(fmt2(l.distanciaM), 12, { align: AlignmentType.RIGHT, fill: idx % 2 === 1 ? ZEBRA : undefined, font: 'Consolas', size: 16 }),
-              bodyCell(l.azimutDMS, 15, { align: AlignmentType.CENTER, fill: idx % 2 === 1 ? ZEBRA : undefined, font: 'Consolas', size: 16 }),
-              bodyCell(l.rumbo, 18, { align: AlignmentType.CENTER, fill: idx % 2 === 1 ? ZEBRA : undefined, font: 'Consolas', size: 16 }),
-              bodyCell(l.colindante, 30, { fill: idx % 2 === 1 ? ZEBRA : undefined, size: 16 }),
-            ],
-          }),
-      ),
-    ],
-  });
-
-  const b = geodesia.balance;
-  const balanceTable = new Table({
-    width: { size: 100, type: WidthType.PERCENTAGE },
-    rows: [
-      new TableRow({
-        tableHeader: true,
-        children: [
-          headerCell('Concepto Métrico', 42),
-          headerCell('Superficie (m²)', 20, AlignmentType.RIGHT),
-          headerCell('Equivalente (ha)', 18, AlignmentType.RIGHT),
-          headerCell('Observación / Tolerancia', 20, AlignmentType.CENTER),
-        ],
-      }),
-      new TableRow({
-        children: [
-          bodyCell('Superficie según Documento Protocolizado', 42, { bold: true }),
-          bodyCell(fmt2(b.areaDocumentalM2), 20, { align: AlignmentType.RIGHT, font: 'Consolas' }),
-          bodyCell(fmt4(b.areaDocumentalHa), 18, { align: AlignmentType.RIGHT, font: 'Consolas' }),
-          bodyCell('Base registral', 20, { align: AlignmentType.CENTER }),
-        ],
-      }),
-      new TableRow({
-        children: [
-          bodyCell(`Superficie Gráfica Poligonal REGVEN (${geodesia.epsgRegven})`, 42, { bold: true, fill: ZEBRA }),
-          bodyCell(fmt2(b.areaGraficaM2), 20, { align: AlignmentType.RIGHT, fill: ZEBRA, font: 'Consolas' }),
-          bodyCell(fmt4(b.areaGraficaHa), 18, { align: AlignmentType.RIGHT, fill: ZEBRA, font: 'Consolas' }),
-          bodyCell(`Perímetro: ${fmt2(b.perimetroM)} m`, 20, { align: AlignmentType.CENTER, fill: ZEBRA }),
-        ],
-      }),
-      new TableRow({
-        children: [
-          bodyCell('Diferencia de Cabida (Gráfica − Documental)', 42, { bold: true, fill: NAVY_TINT, color: NAVY }),
-          bodyCell(`${signoDiff}${fmt2(b.diferenciaM2)} m²`, 20, { bold: true, align: AlignmentType.RIGHT, fill: NAVY_TINT, font: 'Consolas', color: NAVY }),
-          bodyCell(`${signoDiff}${fmt2(b.diferenciaPct)} %`, 18, { bold: true, align: AlignmentType.RIGHT, fill: NAVY_TINT, font: 'Consolas', color: NAVY }),
-          bodyCell(b.toleranciaLabel, 20, { bold: true, align: AlignmentType.CENTER, fill: NAVY_TINT, color: NAVY }),
-        ],
-      }),
-    ],
-  });
-
-  const signBorders = { top: NO_BORDER, bottom: NO_BORDER, left: NO_BORDER, right: NO_BORDER };
-  const signaturesTable = new Table({
-    width: { size: 100, type: WidthType.PERCENTAGE },
+  const coordWrapperCols: [number, number, number] = [4960, 320, 4960]; // 10240 DXA total
+  const coordsWrapperTable = new Table({
+    width: { size: PAGE_CONTENT_DXA, type: WidthType.DXA },
+    layout: TableLayoutType.FIXED,
+    columnWidths: coordWrapperCols,
+    borders: NO_BORDERS,
     rows: [
       new TableRow({
         children: [
           new TableCell({
-            width: { size: 48, type: WidthType.PERCENTAGE },
-            borders: signBorders,
+            width: { size: coordWrapperCols[0], type: WidthType.DXA },
+            borders: NO_BORDERS,
+            verticalAlign: VerticalAlign.TOP,
+            margins: { top: 0, bottom: 0, left: 0, right: 0 },
+            children: [
+              sectionTitleCompact('II. TABLA 1 — COORDENADAS ORIGINALES / DOCUMENTALES'),
+              tabla1,
+              new Paragraph({ spacing: { before: 0, after: 0 } }),
+            ],
+          }),
+          new TableCell({
+            width: { size: coordWrapperCols[1], type: WidthType.DXA },
+            borders: NO_BORDERS,
+            margins: { top: 0, bottom: 0, left: 0, right: 0 },
+            children: [new Paragraph({ spacing: { before: 0, after: 0 } })],
+          }),
+          new TableCell({
+            width: { size: coordWrapperCols[2], type: WidthType.DXA },
+            borders: NO_BORDERS,
+            verticalAlign: VerticalAlign.TOP,
+            margins: { top: 0, bottom: 0, left: 0, right: 0 },
+            children: [
+              sectionTitleCompact(`III. TABLA 2 — COORDENADAS REGVEN Z${geodesia.huso}N`),
+              tabla2,
+              new Paragraph({ spacing: { before: 0, after: 0 } }),
+            ],
+          }),
+        ],
+      }),
+    ],
+  });
+
+  const linderosCols: [number, number, number, number, number, number] = [1100, 1400, 1200, 1550, 1850, 3140]; // 10240 DXA
+  const linderosTable = new Table({
+    width: { size: PAGE_CONTENT_DXA, type: WidthType.DXA },
+    layout: TableLayoutType.FIXED,
+    columnWidths: linderosCols,
+    rows: [
+      new TableRow({
+        tableHeader: true,
+        children: [
+          headerCell('Orient.', linderosCols[0], AlignmentType.CENTER, 16),
+          headerCell('Tramo', linderosCols[1], AlignmentType.CENTER, 16),
+          headerCell('Dist. (m)', linderosCols[2], AlignmentType.RIGHT, 16),
+          headerCell('Azimut', linderosCols[3], AlignmentType.CENTER, 16),
+          headerCell('Rumbo', linderosCols[4], AlignmentType.CENTER, 16),
+          headerCell('Colindante Actual', linderosCols[5], AlignmentType.LEFT, 16),
+        ],
+      }),
+      ...geodesia.linderos.map((l, idx) => {
+        const rowFill = idx % 2 === 1 ? ZEBRA : WHITE;
+        return new TableRow({
+          children: [
+            bodyCell(l.orientacion, linderosCols[0], { bold: true, align: AlignmentType.CENTER, fill: rowFill, color: NAVY, size: 16 }),
+            bodyCell(l.label, linderosCols[1], { bold: true, align: AlignmentType.CENTER, fill: rowFill, font: 'Consolas', size: 16 }),
+            bodyCell(fmt2(l.distanciaM), linderosCols[2], { align: AlignmentType.RIGHT, fill: rowFill, font: 'Consolas', size: 16 }),
+            bodyCell(l.azimutDMS, linderosCols[3], { align: AlignmentType.CENTER, fill: rowFill, font: 'Consolas', size: 16 }),
+            bodyCell(l.rumbo, linderosCols[4], { align: AlignmentType.CENTER, fill: rowFill, font: 'Consolas', size: 16 }),
+            bodyCell(l.colindante, linderosCols[5], { fill: rowFill, size: 16 }),
+          ],
+        });
+      }),
+    ],
+  });
+
+  const b = geodesia.balance;
+  const balanceCols: [number, number, number, number] = [4200, 2040, 1800, 2200]; // 10240 DXA
+  const balanceTable = new Table({
+    width: { size: PAGE_CONTENT_DXA, type: WidthType.DXA },
+    layout: TableLayoutType.FIXED,
+    columnWidths: balanceCols,
+    rows: [
+      new TableRow({
+        tableHeader: true,
+        children: [
+          headerCell('Concepto Métrico', balanceCols[0], AlignmentType.LEFT, 16),
+          headerCell('Superficie (m²)', balanceCols[1], AlignmentType.RIGHT, 16),
+          headerCell('Equivalente (ha)', balanceCols[2], AlignmentType.RIGHT, 16),
+          headerCell('Observación / Tolerancia', balanceCols[3], AlignmentType.CENTER, 16),
+        ],
+      }),
+      new TableRow({
+        children: [
+          bodyCell('Superficie según Documento Protocolizado', balanceCols[0], { bold: true, fill: WHITE, size: 16 }),
+          bodyCell(fmt2(b.areaDocumentalM2), balanceCols[1], { align: AlignmentType.RIGHT, fill: WHITE, font: 'Consolas', size: 16 }),
+          bodyCell(fmt4(b.areaDocumentalHa), balanceCols[2], { align: AlignmentType.RIGHT, fill: WHITE, font: 'Consolas', size: 16 }),
+          bodyCell('Base registral', balanceCols[3], { align: AlignmentType.CENTER, fill: WHITE, size: 16 }),
+        ],
+      }),
+      new TableRow({
+        children: [
+          bodyCell(`Superficie Gráfica Poligonal REGVEN (${geodesia.epsgRegven})`, balanceCols[0], { bold: true, fill: ZEBRA, size: 16 }),
+          bodyCell(fmt2(b.areaGraficaM2), balanceCols[1], { align: AlignmentType.RIGHT, fill: ZEBRA, font: 'Consolas', size: 16 }),
+          bodyCell(fmt4(b.areaGraficaHa), balanceCols[2], { align: AlignmentType.RIGHT, fill: ZEBRA, font: 'Consolas', size: 16 }),
+          bodyCell(`Perímetro: ${fmt2(b.perimetroM)} m`, balanceCols[3], { align: AlignmentType.CENTER, fill: ZEBRA, size: 16 }),
+        ],
+      }),
+      new TableRow({
+        children: [
+          bodyCell('Diferencia de Cabida (Gráfica − Documental)', balanceCols[0], { bold: true, fill: NAVY_TINT, color: NAVY, size: 16 }),
+          bodyCell(`${signoDiff}${fmt2(b.diferenciaM2)} m²`, balanceCols[1], { bold: true, align: AlignmentType.RIGHT, fill: NAVY_TINT, font: 'Consolas', color: NAVY, size: 16 }),
+          bodyCell(`${signoDiff}${fmt2(b.diferenciaPct)} %`, balanceCols[2], { bold: true, align: AlignmentType.RIGHT, fill: NAVY_TINT, font: 'Consolas', color: NAVY, size: 16 }),
+          bodyCell(b.toleranciaLabel, balanceCols[3], { bold: true, align: AlignmentType.CENTER, fill: NAVY_TINT, color: NAVY, size: 16 }),
+        ],
+      }),
+    ],
+  });
+
+  const signCols: [number, number, number] = [4910, 420, 4910]; // 10240 DXA
+  const signaturesTable = new Table({
+    width: { size: PAGE_CONTENT_DXA, type: WidthType.DXA },
+    layout: TableLayoutType.FIXED,
+    columnWidths: signCols,
+    borders: NO_BORDERS,
+    rows: [
+      new TableRow({
+        children: [
+          new TableCell({
+            width: { size: signCols[0], type: WidthType.DXA },
+            borders: NO_BORDERS,
             margins: { top: 240, bottom: 60, left: 100, right: 100 },
             children: [
               new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: '________________________________________', size: 18, color: TEXT_DARK, font: 'Calibri' })] }),
@@ -338,13 +444,13 @@ export function buildAclaratoriaDocxDocument(data: AclaratoriaCatastralData): Do
             ],
           }),
           new TableCell({
-            width: { size: 4, type: WidthType.PERCENTAGE },
-            borders: signBorders,
+            width: { size: signCols[1], type: WidthType.DXA },
+            borders: NO_BORDERS,
             children: [new Paragraph({ text: '' })],
           }),
           new TableCell({
-            width: { size: 48, type: WidthType.PERCENTAGE },
-            borders: signBorders,
+            width: { size: signCols[2], type: WidthType.DXA },
+            borders: NO_BORDERS,
             margins: { top: 240, bottom: 60, left: 100, right: 100 },
             children: [
               new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: '________________________________________', size: 18, color: TEXT_DARK, font: 'Calibri' })] }),
@@ -448,52 +554,37 @@ export function buildAclaratoriaDocxDocument(data: AclaratoriaCatastralData): Do
           sectionTitle('I. IDENTIFICACIÓN DEL INMUEBLE Y ANTECEDENTE REGISTRAL'),
           identTable,
 
-          sectionTitle('II. TABLA 1 — COORDENADAS ORIGINALES / DOCUMENTALES'),
+          new Paragraph({ spacing: { before: 140, after: 0 } }),
+          coordsWrapperTable,
           new Paragraph({
-            spacing: { after: 80 },
+            spacing: { before: 80, after: 100 },
             children: [
               new TextRun({
                 text:
                   geodesia.metodoOrigen === 'documental'
-                    ? 'Coordenadas de origen documentales registradas en el levantamiento / antecedente cartográfico:'
+                    ? `Tabla 1: coordenadas documentales del antecedente. Tabla 2: marco SIRGAS-REGVEN (${geodesia.epsgRegven}), elipsoide GRS80, redondeadas al milímetro.`
                     : geodesia.metodoOrigen === 'rigida02_inversa'
-                      ? 'Coordenadas documentales estimadas por transformación inversa local RIGIDA02 (PSAD-56 / La Canoa):'
+                      ? `Tabla 1: transformación inversa local RIGIDA02 (PSAD-56 / La Canoa). Tabla 2: marco SIRGAS-REGVEN (${geodesia.epsgRegven}), elipsoide GRS80, redondeadas al milímetro.`
                       : geodesia.metodoOrigen === 'importado'
-                        ? 'Coordenadas originales importadas manualmente para confrontación documental:'
-                        : 'Coordenadas documentales calculadas por transformación inversa Badekas-Molodensky (PATVEN-98 · PSAD-56):',
+                        ? `Tabla 1: coordenadas originales importadas manualmente. Tabla 2: marco SIRGAS-REGVEN (${geodesia.epsgRegven}), elipsoide GRS80, redondeadas al milímetro.`
+                        : `Tabla 1: transformación inversa Badekas-Molodensky (PATVEN-98 · PSAD-56). Tabla 2: marco SIRGAS-REGVEN (${geodesia.epsgRegven}), elipsoide GRS80, redondeadas al milímetro.`,
                 italics: true,
-                size: 17,
+                size: 16,
                 color: TEXT_MUTED,
                 font: 'Calibri',
               }),
             ],
           }),
-          tabla1,
 
-          sectionTitle(`III. TABLA 2 — COORDENADAS CORREGIDAS / ACTUALIZADAS EN REGVEN (ZONA ${geodesia.huso}N)`),
-          new Paragraph({
-            spacing: { after: 80 },
-            children: [
-              new TextRun({
-                text: `Coordenadas geodésicas oficiales vinculadas al marco SIRGAS-REGVEN (${geodesia.epsgRegven}), elipsoide GRS80, redondeadas al milímetro:`,
-                italics: true,
-                size: 17,
-                color: TEXT_MUTED,
-                font: 'Calibri',
-              }),
-            ],
-          }),
-          tabla2,
-
-          sectionTitle('IV. CÁLCULO DE LINDEROS, MEDIDAS Y COLINDANCIAS (SENTIDO HORARIO)'),
+          sectionTitle('IV. LINDEROS, MEDIDAS Y COLINDANCIAS (SENTIDO HORARIO)'),
           linderosTable,
           new Paragraph({ spacing: { before: 100, after: 40 }, children: [new TextRun({ text: 'Descripción literal por orientación cardinal:', bold: true, size: 18, color: NAVY, font: 'Calibri' })] }),
           ...buildCardinalNarrative(data),
 
-          sectionTitle('V. BALANCE DE CABIDA (SUPERFICIE GAUSS / SHOELACE Y PERÍMETRO)'),
+          sectionTitle('V. BALANCE DE CABIDA (SUPERFICIE Y PERÍMETRO)'),
           balanceTable,
 
-          sectionTitle('VI. OBSERVACIONES TÉCNICAS Y CLÁUSULA LEGAL PARA SAREN'),
+          sectionTitle('VI. FUNDAMENTACIÓN LEGAL Y NOTA MARGINAL SAREN'),
           ...(data.observacionesTecnicas
             ? [
                 new Paragraph({
