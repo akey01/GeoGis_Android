@@ -12,6 +12,7 @@ import {
   FolderOpen,
   MapPin,
   Network,
+  ScanLine,
   Waypoints,
 } from 'lucide-react';
 import {
@@ -31,6 +32,7 @@ interface ParcelDetailScreenProps {
   onBackToMap: () => void;
   onOpenProjects: () => void;
   onStakeVertex: (vertexId: string) => void;
+  onOpenAiScanner?: () => void;
   onNotify: (msg: string) => void;
 }
 
@@ -54,6 +56,7 @@ export default function ParcelDetailScreen({
   onBackToMap,
   onOpenProjects,
   onStakeVertex,
+  onOpenAiScanner,
   onNotify,
 }: ParcelDetailScreenProps) {
   if (!parcel) {
@@ -81,6 +84,15 @@ export default function ParcelDetailScreen({
           >
             <FolderOpen className="w-3.5 h-3.5" /> Proyectos
           </button>
+          {onOpenAiScanner && (
+            <button
+              type="button"
+              onClick={onOpenAiScanner}
+              className="px-3.5 py-2 rounded-lg bg-[#191f2f] border border-[#4cd7f6]/40 text-[#4cd7f6] font-stitch-headline text-xs font-bold flex items-center gap-1"
+            >
+              <ScanLine className="w-3.5 h-3.5" /> Escáner IA
+            </button>
+          )}
         </div>
       </div>
     );
@@ -413,6 +425,17 @@ export default function ParcelDetailScreen({
           <ArrowRight className="w-4 h-4" />
         </button>
       </div>
+
+      {onOpenAiScanner && (
+        <button
+          type="button"
+          onClick={onOpenAiScanner}
+          className="h-10 shrink-0 px-3 rounded-lg bg-[#191f2f] hover:bg-[#242a3a] border border-[#4cd7f6]/40 text-[#4cd7f6] flex items-center justify-center gap-2 font-stitch-headline text-[11px] font-bold uppercase tracking-wider active:scale-[0.98] transition-all"
+        >
+          <ScanLine className="w-4 h-4" />
+          Escanear Documento / Plano con IA
+        </button>
+      )}
     </div>
   );
 }

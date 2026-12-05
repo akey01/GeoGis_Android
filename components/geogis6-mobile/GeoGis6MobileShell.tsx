@@ -10,6 +10,7 @@ import {
   Radar,
   RefreshCw,
   Satellite,
+  ScanLine,
   User,
   Waypoints,
   X,
@@ -157,6 +158,10 @@ export default function GeoGis6MobileShell() {
 
   const [showOtaModal, setShowOtaModal] = useState<boolean>(false);
   const [otaState, setOtaState] = useState<OtaUpdateStatus>(INITIAL_OTA_STATUS);
+  const [showMobileScanner, setShowMobileScanner] = useState<boolean>(false);
+  const [mobileScanBusy, setMobileScanBusy] = useState<boolean>(false);
+  const [mobileScanError, setMobileScanError] = useState<string | null>(null);
+  const [mobileScannedDrafts, setMobileScannedDrafts] = useState<any[]>([]);
 
   const syncInFlightRef = useRef<boolean>(false);
   const authTokenRef = useRef<string | null>(authToken);
@@ -904,6 +909,104 @@ export default function GeoGis6MobileShell() {
     setSelectedVertexId(found.vertices[0]?.id || 'V-01');
   };
 
+  const handleMobileScanDocument = async (file: File) => {
+    if (!authTokenRef.current) {
+      setMobileScanError('Inicia sesión en la nube para usar el Escáner Geodesta IA.');
+      return;
+    }
+    setMobileScanBusy(true);
+    setMobileScanError(null);
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      if (selectedProject?.name) {
+        formData.append('projectHint', selectedProject.name);
+      }
+      const { response } = await mobileApiFetch(
+        '/api/geodesy/scan-document',
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${authTokenRef.current}`,
+            'x-device-id': deviceId,
+          },
+          body: formData,
+        },
+        { timeoutMs: 60000, onStatus: (msg) => notify(msg) },
+      );
+      const payload = await response.json().catch(() => null);
+      if (!response.ok || !payload?.success) {
+        throw new Error(payload?.error || `Error HTTP ${response.status}`);
+      }
+      const drafts = Array.isArray(payload.result?.extractedParcels)
+        ? payload.result.extractedParcels
+        : [];
+      setMobileScannedDrafts(drafts);
+      notify(`${drafts.length} parcela(s) detectadas y evaluadas.`);
+    } catch (err: any) {
+      setMobileScanError(err?.message || 'Error escaneando el documento.');
+    } finally {
+      setMobileScanBusy(false);
+    }
+  };
+
+  const handleIntegrateMobileDrafts = () => {
+    const selected = mobileScannedDrafts.filter(
+      (d) => d?.selected !== false && Array.isArray(d?.verticesRegven) && d.verticesRegven.length >= 3,
+    );
+    if (selected.length === 0) {
+      setMobileScanError('No hay parcelas seleccionadas con al menos 3 vértices.');
+      return;
+    }
+
+    const built: FieldParcel[] = selected.map((d, idx) =>
+      buildFieldParcelFromVertices({
+        id: `SCAN-${Date.now().toString(36)}-${idx + 1}`,
+        code: String(d.codigo || d.nombre || `L-${idx + 1}`),
+        location: [d.ubicacion?.parroquia, d.ubicacion?.municipio || 'Falcón']
+          .filter(Boolean)
+          .join(', '),
+        sector: d.ubicacion?.sector || 'Escaneado IA',
+        zoneTag: d.datumProbable === 'PSAD56' ? 'PSAD56->REGVEN' : 'REGVEN',
+        owner: d.titularidad?.propietario || '',
+        cadastralId: d.catastro?.cedulaCatastral || '',
+        huso: Number(d.huso) || 19,
+        areaDocumentalM2: Number(d.areaDocumentalM2) || undefined,
+        geometryType: 'cerrada',
+        rawVertices: d.verticesRegven.map((v: any, vIdx: number) => ({
+          id: v.id || `V-${String(vIdx + 1).padStart(2, '0')}`,
+          shortId: `V${vIdx + 1}`,
+          code: v.id || `H_${vIdx + 1}`,
+          esteRegven: Number(v.este),
+          norteRegven: Number(v.norte),
+          estePsad56: Number(d.verticesOriginales?.[vIdx]?.este),
+          nortePsad56: Number(d.verticesOriginales?.[vIdx]?.norte),
+          lat: Number(v.lat),
+          lng: Number(v.lng),
+          cota: Number(v.cota) || 0,
+        })),
+      }),
+    );
+
+    const nextParcels = [...parcels, ...built];
+    setParcels(nextParcels);
+    setActiveParcelId(built[0].id);
+    if (selectedProject) {
+      saveLocalParcels(selectedProject.id, nextParcels);
+      const nextProjects = markProjectPendingPush(
+        selectedProject.id,
+        nextParcels.length,
+        projectsRef.current,
+      );
+      setProjects(nextProjects);
+    }
+    setShowMobileScanner(false);
+    setMobileScannedDrafts([]);
+    setMapFitTrigger((n) => n + 1);
+    setActiveScreen('mapa');
+    notify(`${built.length} parcela(s) integradas al proyecto móvil.`);
+  };
+
   const handleStakeVertex = (vertexId: string) => {
     if (!activeParcel) return;
     setSelectedVertexId(vertexId);
@@ -1262,6 +1365,10 @@ export default function GeoGis6MobileShell() {
             onBackToMap={() => setActiveScreen('mapa')}
             onOpenProjects={() => setActiveScreen('auth')}
             onStakeVertex={handleStakeVertex}
+            onOpenAiScanner={() => {
+              setMobileScanError(null);
+              setShowMobileScanner(true);
+            }}
             onNotify={notify}
           />
         )}
@@ -1353,6 +1460,95 @@ export default function GeoGis6MobileShell() {
             })}
           </div>
         </nav>
+      )}
+
+      {/* Escáner Geodesta IA (Foto / PDF -> Servidor) */}
+      {showMobileScanner && (
+        <div className="fixed inset-0 z-[92] bg-black/85 backdrop-blur-sm flex items-center justify-center p-3">
+          <div className="w-full max-w-md max-h-[88vh] rounded-2xl bg-[#151b2b] border border-[#4cd7f6]/40 shadow-2xl flex flex-col overflow-hidden">
+            <div className="px-4 py-3 border-b border-[#242a3a] flex items-center justify-between bg-[#0d1322]">
+              <div className="flex items-center gap-2">
+                <ScanLine className="w-4 h-4 text-[#4cd7f6]" />
+                <span className="font-stitch-headline text-xs font-bold uppercase text-[#dde2f8]">
+                  Escáner Geodesta IA (1 Pasada)
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowMobileScanner(false)}
+                className="w-7 h-7 rounded bg-[#242a3a] text-[#bcc9cd] flex items-center justify-center"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 overflow-y-auto space-y-3 text-xs text-[#dde2f8]">
+              <label className="block border border-dashed border-[#4cd7f6]/50 rounded-xl p-4 text-center cursor-pointer bg-[#080e1d]">
+                <input
+                  type="file"
+                  accept="image/*,application/pdf"
+                  capture="environment"
+                  className="hidden"
+                  disabled={mobileScanBusy}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) void handleMobileScanDocument(f);
+                    e.target.value = '';
+                  }}
+                />
+                <span className="font-bold text-[#4cd7f6] block">
+                  {mobileScanBusy ? 'Analizando en servidor...' : 'Tomar Foto / Cargar Imagen o PDF'}
+                </span>
+                <span className="text-[10px] text-[#bcc9cd]">
+                  Detecta 1 o varias parcelas y calcula en GeoEngine nativo
+                </span>
+              </label>
+
+              {mobileScanError && (
+                <div className="p-2.5 rounded-lg bg-rose-500/15 border border-rose-500/40 text-rose-200 text-[11px]">
+                  {mobileScanError}
+                </div>
+              )}
+
+              {mobileScannedDrafts.length > 0 && (
+                <div className="space-y-2">
+                  {mobileScannedDrafts.map((d) => (
+                    <div
+                      key={d.tempId}
+                      onClick={() =>
+                        setMobileScannedDrafts((prev) =>
+                          prev.map((item) =>
+                            item.tempId === d.tempId ? { ...item, selected: !item.selected } : item,
+                          ),
+                        )
+                      }
+                      className={`p-2.5 rounded-xl border cursor-pointer ${
+                        d.selected ? 'border-[#4edea3] bg-[#080e1d]' : 'border-[#242a3a] bg-[#0d1322]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold text-[#dde2f8]">{d.nombre}</span>
+                        <span className="font-stitch-mono text-[10px] text-[#4cd7f6]">
+                          {d.evaluacion?.metrics?.areaGraficaM2?.toFixed(2)} m²
+                        </span>
+                      </div>
+                      <p className="text-[10px] text-[#bcc9cd] mt-0.5">
+                        {d.datumProbable} · {d.verticesRegven?.length || 0} vértices · Estado: {d.evaluacion?.status}
+                      </p>
+                    </div>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={handleIntegrateMobileDrafts}
+                    className="w-full py-2.5 rounded-xl bg-[#06b6d4] text-[#003640] font-stitch-headline text-xs font-bold uppercase"
+                  >
+                    Integrar Seleccionadas al Proyecto
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
       )}
 
       {/* OTA In-App Auto-Update Modal */}
