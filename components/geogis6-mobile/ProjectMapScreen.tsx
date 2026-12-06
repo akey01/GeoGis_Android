@@ -201,8 +201,10 @@ export default function ProjectMapScreen({
       source: new XYZ({
         url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
         crossOrigin: 'anonymous',
-        maxZoom: 19,
+        maxZoom: 18,
+        interpolate: true,
         cacheSize: 512,
+        transition: 0,
       }),
       preload: 1,
       visible: true,
@@ -214,6 +216,7 @@ export default function ProjectMapScreen({
         crossOrigin: 'anonymous',
         maxZoom: 19,
         cacheSize: 256,
+        transition: 0,
       }),
       preload: 0,
       visible: false,
@@ -221,10 +224,17 @@ export default function ProjectMapScreen({
 
     const googleSatLayer = new TileLayer({
       source: new XYZ({
-        url: 'https://mt1.google.com/vt/lyrs=s&x={x}&y={y}&z={z}',
+        urls: [
+          'https://mt0.google.com/vt/lyrs=s&x={x}&y={y}&z={z}',
+          'https://mt1.google.com/vt/lyrs=s&x={x}&y={y}&z={z}',
+          'https://mt2.google.com/vt/lyrs=s&x={x}&y={y}&z={z}',
+          'https://mt3.google.com/vt/lyrs=s&x={x}&y={y}&z={z}',
+        ],
         crossOrigin: 'anonymous',
-        maxZoom: 21,
+        maxZoom: 20,
+        interpolate: true,
         cacheSize: 512,
+        transition: 0,
       }),
       preload: 1,
       visible: false,
@@ -830,6 +840,25 @@ export default function ProjectMapScreen({
               </div>
             </div>
           </div>
+
+          {(() => {
+            const nativeSatMaxZoom =
+              baseLayer === 'esri_sat' || baseLayer === 'hybrid'
+                ? 18
+                : baseLayer === 'google_sat'
+                  ? 20
+                  : null;
+            const isOverzoom = nativeSatMaxZoom !== null && mapZoom > nativeSatMaxZoom;
+            if (!isOverzoom) return null;
+            return (
+              <div
+                className="pointer-events-none px-2 py-0.5 rounded bg-[#191f2f]/90 border border-[#ffb95f]/45 text-[#ffb95f] font-stitch-mono text-[8.5px] font-semibold tracking-tight shadow-md"
+                title={`Zoom actual (${mapZoom.toFixed(1)}) superior al zoom nativo Z${nativeSatMaxZoom}`}
+              >
+                Sobrezoom digital (Z&gt;{nativeSatMaxZoom})
+              </div>
+            );
+          })()}
         </div>
 
         {/* Left Floating GIS Tool Rail */}
