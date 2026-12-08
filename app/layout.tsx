@@ -30,6 +30,11 @@ const jetbrainsMono = JetBrains_Mono({
 export const metadata: Metadata = {
   title: "GeoGIS6 Mobile",
   description: "App Móvil Cartográfica y Transformación Geodésica La Canoa ↔ REGVEN",
+  icons: {
+    icon: [{ url: "/images/geogis6-isotipo.png", type: "image/png" }],
+    shortcut: "/images/geogis6-isotipo.png",
+    apple: "/images/geogis6-isotipo.png",
+  },
 };
 
 export const viewport: Viewport = {

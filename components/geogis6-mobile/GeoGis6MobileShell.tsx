@@ -7,7 +7,6 @@ import {
   Download,
   FolderLock,
   Map as MapIcon,
-  Radar,
   RefreshCw,
   Satellite,
   ScanLine,
@@ -70,6 +69,7 @@ import AuthProjectsScreen from './AuthProjectsScreen';
 import ParcelDetailScreen from './ParcelDetailScreen';
 import PointLocateScreen from './PointLocateScreen';
 import GnssDiagnosticsScreen from './GnssDiagnosticsScreen';
+import { GeoGisLogo } from '@/src/components/ui/GeoGisLogo';
 import './geogis6-mobile.css';
 
 const ProjectMapScreen = dynamic(() => import('./ProjectMapScreen'), {
@@ -1205,9 +1205,9 @@ export default function GeoGis6MobileShell() {
                 type="button"
                 onClick={() => setActiveScreen('auth')}
                 title="Autenticación y Proyectos"
-                className="w-9 h-9 rounded bg-[#242a3a] hover:bg-[#2f3445] flex items-center justify-center text-[#4cd7f6] transition-colors"
+                className="w-9 h-9 rounded-lg bg-[#151b2b] hover:bg-[#242a3a] border border-[#242a3a] flex items-center justify-center transition-colors shrink-0"
               >
-                <Radar className="w-5 h-5" />
+                <GeoGisLogo variant="icon" className="w-8 h-8" />
               </button>
               <div className="flex flex-col">
                 <h1 className="font-stitch-headline text-[18px] font-semibold tracking-tight uppercase text-[#dde2f8] leading-none">

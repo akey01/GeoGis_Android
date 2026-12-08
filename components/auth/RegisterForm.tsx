@@ -6,7 +6,8 @@ import { RegisterSchema, type RegisterInput } from "@/lib/authSchema";
 import { useAppStore } from "@/lib/store";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { ShieldCheck, User, Lock, Mail, CreditCard } from "lucide-react";
+import { User, Lock, Mail, CreditCard } from "lucide-react";
+import { GeoGisLogo } from "@/src/components/ui/GeoGisLogo";
 
 const initialState = {
   success: false,
@@ -51,12 +52,10 @@ export function RegisterForm() {
   return (
     <div className="w-full max-w-md mx-auto">
       <div className="backdrop-blur-xl bg-white/5 border border-white/10 rounded-3xl p-8 shadow-2xl shadow-black/20">
-        <div className="flex flex-col items-center mb-8">
-          <div className="w-16 h-16 bg-emerald-500/20 rounded-2xl flex items-center justify-center mb-4 border border-emerald-500/20">
-            <ShieldCheck className="w-8 h-8 text-emerald-400" />
-          </div>
-          <h2 className="text-2xl font-bold text-white">Registro Seguro · <span className="text-emerald-400">GeoGIS6</span></h2>
-          <p className="text-slate-400 text-sm mt-1">Crea tu cuenta en GeoGIS6</p>
+        <div className="flex flex-col items-center mb-8 text-center">
+          <GeoGisLogo variant="horizontal" className="h-11 mb-3" />
+          <h2 className="text-base font-bold text-white uppercase tracking-wider">Registro Seguro</h2>
+          <p className="text-slate-400 text-xs mt-1">Crea tu cuenta en GeoGIS6</p>
         </div>
 
         <form action={handleSubmit} className="space-y-5">

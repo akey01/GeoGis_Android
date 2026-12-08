@@ -43,6 +43,7 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { toast } from 'react-hot-toast';
+import { GeoGisLogo } from '@/src/components/ui/GeoGisLogo';
 import { getOrCreateDeviceId, installGlobalDeviceFetchInterceptor } from '@/src/utils/device';
 import {
   applyDynamicRoleConfig,
@@ -1101,6 +1102,7 @@ export default function DashboardMobile({
         <header className="shrink-0 bg-[#0b1326]/95 backdrop-blur-xl border-b border-[#222a3d] z-40">
           <div className="h-12 px-3 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
+              <GeoGisLogo variant="icon" className="w-7 h-7 shrink-0" />
               <div
                 className={cn(
                   'flex items-center gap-1 px-2 py-0.5 rounded border shrink-0',
@@ -2303,8 +2305,13 @@ export default function DashboardMobile({
         {showLoginModal && (
           <div className="fixed inset-0 z-[120] bg-black/75 backdrop-blur-sm flex items-center justify-center p-3">
             <div className="w-full max-w-md rounded-2xl bg-[#131b2e] border border-[#2d3449] shadow-2xl overflow-hidden">
-              <div className="px-4 py-3 border-b border-[#222a3d] flex items-center justify-between bg-[#0b1326]">
-                <div className="text-sm font-bold text-white">🔐 Iniciar Sesión GeoGIS6 Cloud</div>
+              <div className="px-4 py-3 border-b border-[#222a3d] flex items-center justify-between bg-[#0B131E]">
+                <div className="flex items-center gap-2">
+                  <GeoGisLogo variant="compact" className="h-8" />
+                  <span className="text-[10px] font-mono uppercase text-[#10B981] bg-[#10B981]/10 border border-[#10B981]/30 px-1.5 py-0.5 rounded font-bold">
+                    Cloud
+                  </span>
+                </div>
                 <button
                   type="button"
                   onClick={() => setShowLoginModal(false)}

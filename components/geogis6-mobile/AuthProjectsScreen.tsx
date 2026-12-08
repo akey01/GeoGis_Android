@@ -16,12 +16,12 @@ import {
   LogOut,
   MapPin,
   RefreshCw,
-  Satellite,
   UserCheck,
   Wifi,
   WifiOff,
   X,
 } from 'lucide-react';
+import { GeoGisLogo } from '@/src/components/ui/GeoGisLogo';
 import {
   APP_VERSION_CODE,
   APP_VERSION_NAME,
@@ -187,24 +187,12 @@ export default function AuthProjectsScreen({
           )}
         </div>
 
-        <div className="flex items-center justify-between mt-1 px-0.5">
-          <div className="flex items-center gap-2">
-            <div className="w-9 h-9 rounded-lg bg-[#242a3a] flex items-center justify-center text-[#4cd7f6] shadow-sm">
-              <Satellite className="w-5 h-5" />
-            </div>
-            <div className="flex flex-col">
-              <div className="flex items-center gap-1.5">
-                <h1 className="font-stitch-headline text-[20px] font-semibold tracking-tight text-[#dde2f8] leading-none">
-                  GeoGIS6
-                </h1>
-                <span className="bg-[#2f3445] text-[#4cd7f6] font-stitch-mono text-[10px] px-1.5 py-0.5 rounded uppercase tracking-widest font-bold">
-                  Mobile
-                </span>
-              </div>
-              <span className="text-[11.5px] text-[#bcc9cd] leading-tight mt-0.5">
-                IGVSB · REGVEN · PSAD56 Engine
-              </span>
-            </div>
+        <div className="flex items-center justify-between mt-1 px-0.5 gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <GeoGisLogo variant="horizontal" className="h-10" />
+            <span className="bg-[#2f3445] text-[#10B981] border border-[#10B981]/30 font-stitch-mono text-[9.5px] px-1.5 py-0.5 rounded uppercase tracking-widest font-bold shrink-0">
+              Mobile
+            </span>
           </div>
 
           <button

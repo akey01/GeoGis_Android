@@ -6,9 +6,10 @@ import { loginUser } from '@/app/actions/loginAction';
 import { useAppStore } from '@/lib/store';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
-import { Map, ShieldCheck, ArrowRight } from 'lucide-react';
+import { ShieldCheck, ArrowRight } from 'lucide-react';
 import Link from 'next/link';
 import { getOrCreateDeviceId } from '@/src/utils/device';
+import { GeoGisLogo } from '@/src/components/ui/GeoGisLogo';
 
 export default function LoginPage() {
   const [state, action, isPending] = useActionState(loginUser, undefined);
@@ -54,14 +55,9 @@ export default function LoginPage() {
       <div className="absolute bottom-[-10%] right-[-10%] w-[40%] h-[40%] bg-blue-500/10 blur-[120px] rounded-full pointer-events-none"></div>
 
       <div className="w-full max-w-md relative z-10">
-        <div className="text-center mb-8">
-          <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-slate-900 border border-slate-800 shadow-xl mb-4 group hover:border-emerald-500/50 transition-all duration-500">
-            <Map className="w-8 h-8 text-emerald-500 group-hover:scale-110 transition-transform" />
-          </div>
-          <h1 className="text-3xl font-extrabold text-white tracking-tight uppercase">
-            GeoGIS<span className="text-emerald-500">6</span>
-          </h1>
-          <p className="text-slate-500 mt-2 text-sm font-medium tracking-wide">
+        <div className="text-center mb-8 flex flex-col items-center">
+          <GeoGisLogo variant="horizontal" className="h-11 justify-center mx-auto mb-3" />
+          <p className="text-slate-400 text-xs font-semibold uppercase tracking-[0.2em]">
             CONTROL DE ACCESO SEGURO
           </p>
         </div>
