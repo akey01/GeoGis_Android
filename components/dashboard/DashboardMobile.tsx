@@ -1919,7 +1919,7 @@ export default function DashboardMobile({
 
           {/* TAB 4: PARCELAS (DESKTOP PARITY) & VERTICES QA/QC */}
           {activeTab === 'parcels' && (
-            <div className="h-full overflow-y-auto p-3 space-y-3">
+            <div className="h-full overflow-y-auto overflow-x-hidden p-3 space-y-3">
               {/* Sub-tab Switcher */}
               <div className="grid grid-cols-2 gap-1 bg-[#131b2e] border border-[#222a3d] p-1 rounded-xl font-mono text-[10px]">
                 <button

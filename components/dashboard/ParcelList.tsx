@@ -497,64 +497,76 @@ export default function ParcelList() {
   return (
     <div className="space-y-3">
 
-      {/* ── Header de proyecto ─────────────────────────────────────────── */}
-      <div className="px-1 pb-1 border-b border-slate-800/60 space-y-2">
-        <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0">
-            <h3 className="text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-1">
-              Parcelas en Memoria
-            </h3>
-            <p className="text-xs font-semibold text-slate-300 truncate max-w-[160px]" title={projectMeta.nombre || 'Sin nombre'}>
-              {projectMeta.nombre || 'Proyecto sin nombre'}
-            </p>
-          </div>
-          <div className="flex flex-col items-end gap-1 shrink-0">
-            <div className="flex items-center gap-1.5 px-2 py-0.5 bg-emerald-500/10 rounded-full border border-emerald-500/20">
-              <Layers className="w-3 h-3 text-emerald-400" />
-              <span className="text-[10px] font-bold text-emerald-400">{projectStats.total}</span>
+      {/* ── Encabezado y búsqueda fijos al hacer scroll ───────────────── */}
+      <div className="sticky top-0 z-20 -mx-3 px-3 pt-2.5 pb-2.5 bg-[#0b1324]/95 backdrop-blur-md border-b border-slate-800/80 shadow-[0_8px_20px_-12px_rgba(2,6,23,0.95)] space-y-2.5">
+        {/* ── Header de proyecto ──────────────────────────────────────── */}
+        <div className="px-0.5 space-y-2">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <h3 className="text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-1">
+                Parcelas en Memoria
+              </h3>
+              <p className="text-xs font-semibold text-slate-300 truncate max-w-[160px]" title={projectMeta.nombre || 'Sin nombre'}>
+                {projectMeta.nombre || 'Proyecto sin nombre'}
+              </p>
             </div>
-            {projectStats.totalArea > 0 && (
-              <div className="flex items-center gap-1">
-                <Ruler className="w-2.5 h-2.5 text-slate-500" />
-                <span className="text-[9px] font-mono text-slate-500">{formatArea(projectStats.totalArea)}</span>
+            <div className="flex flex-col items-end gap-1 shrink-0">
+              <div className="flex items-center gap-1.5 px-2 py-0.5 bg-emerald-500/10 rounded-full border border-emerald-500/20">
+                <Layers className="w-3 h-3 text-emerald-400" />
+                <span className="text-[10px] font-bold text-emerald-400">{projectStats.total}</span>
               </div>
-            )}
+              {projectStats.totalArea > 0 && (
+                <div className="flex items-center gap-1">
+                  <Ruler className="w-2.5 h-2.5 text-slate-500" />
+                  <span className="text-[9px] font-mono text-slate-500">{formatArea(projectStats.totalArea)}</span>
+                </div>
+              )}
+            </div>
           </div>
+
+          {/* Botón principal para generar el Resumen de Parcelas del Proyecto */}
+          <button
+            onClick={() => handleOpenSummary(false)}
+            title="Generar Tabla Resumen de Control de Parcelas del Proyecto"
+            className="w-full flex items-center justify-center gap-2 py-2 px-3 bg-gradient-to-r from-emerald-500/15 via-teal-500/15 to-emerald-600/15 hover:from-emerald-500/25 hover:via-teal-500/25 hover:to-emerald-600/25 text-emerald-400 hover:text-emerald-300 border border-emerald-500/30 hover:border-emerald-500/60 rounded-xl text-xs font-bold uppercase tracking-wider transition-all shadow-sm group"
+          >
+            <Table className="w-4 h-4 text-emerald-400 group-hover:scale-110 transition-transform" />
+            <span>Resumen de Parcelas</span>
+          </button>
         </div>
 
-        {/* Botón principal para generar el Resumen de Parcelas del Proyecto */}
-        <button
-          onClick={() => handleOpenSummary(false)}
-          title="Generar Tabla Resumen de Control de Parcelas del Proyecto"
-          className="w-full flex items-center justify-center gap-2 py-2 px-3 bg-gradient-to-r from-emerald-500/15 via-teal-500/15 to-emerald-600/15 hover:from-emerald-500/25 hover:via-teal-500/25 hover:to-emerald-600/25 text-emerald-400 hover:text-emerald-300 border border-emerald-500/30 hover:border-emerald-500/60 rounded-xl text-xs font-bold uppercase tracking-wider transition-all shadow-sm group"
-        >
-          <Table className="w-4 h-4 text-emerald-400 group-hover:scale-110 transition-transform" />
-          <span>Resumen de Parcelas</span>
-        </button>
-      </div>
-
-      {/* ── Barra de búsqueda ──────────────────────────────────────────── */}
-      <div className="relative group/search">
-        <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-500 group-focus-within/search:text-emerald-400 transition-colors pointer-events-none" />
-        <input
-          id="parcel-search-input"
-          type="text"
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          placeholder="Buscar parcela…"
-          className="w-full bg-slate-900/60 border border-slate-700/60 hover:border-slate-600 focus:border-emerald-500/60 focus:ring-1 focus:ring-emerald-500/20 rounded-xl pl-8 pr-7 py-1.5 text-xs text-slate-200 placeholder:text-slate-600 outline-none transition-all"
-          aria-label="Buscar parcelas por nombre, propietario, municipio o parroquia"
-        />
-        {searchQuery && (
-          <button
-            onClick={() => setSearchQuery('')}
-            className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300 transition-colors"
-            title="Limpiar búsqueda"
-            aria-label="Limpiar búsqueda"
-          >
-            <XCircle className="w-3.5 h-3.5" />
-          </button>
-        )}
+        {/* ── Barra de búsqueda (fija debajo del botón de tabla) ───────── */}
+        <div className="relative group/search">
+          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-500 group-focus-within/search:text-emerald-400 transition-colors pointer-events-none" />
+          <input
+            id="parcel-search-input"
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Buscar parcela…"
+            className={cn(
+              'w-full bg-slate-900/85 border border-slate-700/70 hover:border-slate-600 focus:border-emerald-500/60 focus:ring-1 focus:ring-emerald-500/20 rounded-xl pl-8 py-1.5 text-xs text-slate-200 placeholder:text-slate-500 outline-none transition-all',
+              searchQuery ? 'pr-16' : 'pr-7'
+            )}
+            aria-label="Buscar parcelas por nombre, propietario, municipio o parroquia"
+          />
+          {searchQuery && (
+            <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1.5">
+              <span className="text-[10px] font-mono font-semibold text-emerald-400/90 tabular-nums">
+                {filteredParcels.length}/{savedParcels.length}
+              </span>
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="text-slate-500 hover:text-slate-300 transition-colors"
+                title="Limpiar búsqueda"
+                aria-label="Limpiar búsqueda"
+              >
+                <XCircle className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* ── Acciones de selección múltiple ────────────────────────────── */}
