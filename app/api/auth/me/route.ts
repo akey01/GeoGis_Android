@@ -118,13 +118,15 @@ export async function GET(request: Request) {
         ...user,
         rol: canonicalRole,
         canonicalRole,
-        maxAllowedDevices: canonicalRole === 'admin' ? 10 : 1,
+        maxAllowedDevices:
+          canonicalRole === 'superadmin' ? 99 : canonicalRole === 'coordinador' ? 3 : 1,
         maxVerticesPerCalculation: constraints.maxVerticesPerCalculation,
         roleConfig: roleConfig || {
           role: canonicalRole,
           label: constraints.label,
           maxVerticesPerCalculation: constraints.maxVerticesPerCalculation,
-          maxAllowedDevices: canonicalRole === 'admin' ? 10 : 1,
+          maxAllowedDevices:
+            canonicalRole === 'superadmin' ? 99 : canonicalRole === 'coordinador' ? 3 : 1,
           dxfWatermark: constraints.dxfWatermarkRequired,
           capabilities: constraints.capabilities,
         },

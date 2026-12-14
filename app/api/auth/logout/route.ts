@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import { getSession, invalidateSessionCache } from '@/lib/session';
 import { markSessionTokenLoggedOut, releaseUserDeviceSession } from '@/src/middleware/authGuard';
-import { normalizeUserRole } from '@/src/types/auth';
+import { isSuperAdminRole } from '@/src/types/auth';
 
 export async function POST(request: Request) {
   const { searchParams } = new URL(request.url);
@@ -38,7 +38,7 @@ export async function POST(request: Request) {
     queryUserId ||
     (typeof body?.userId === 'string' ? body.userId.trim() : '');
 
-  const isAdmin = normalizeUserRole(session?.role) === 'admin';
+  const isSuperAdmin = isSuperAdminRole(session?.role);
 
   // En disconnect_only sin userId no desactivamos a ciegas todo el device_id si no hay sesión ni userId
   if (mode === 'disconnect_only' && !userId) {
@@ -48,7 +48,7 @@ export async function POST(request: Request) {
   await releaseUserDeviceSession({
     userId: userId || null,
     deviceId: deviceId || null,
-    releaseAllForUser: !isAdmin,
+    releaseAllForUser: !isSuperAdmin,
   });
 
   if (mode === 'disconnect_only') {

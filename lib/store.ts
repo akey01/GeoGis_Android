@@ -57,6 +57,8 @@ export interface Parcel {
 }
 
 export type UserRole =
+  | 'superadmin'
+  | 'coordinador'
   | 'admin'
   | 'senior'
   | 'junior'

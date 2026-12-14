@@ -63,6 +63,8 @@ export async function requireCapability(
 
 /** Admin and Revisor Catastral (Senior) can mutate projects and invalidate cache. */
 export const PROJECT_EDIT_ROLES: (UserRole | CanonicalUserRole)[] = [
+  'superadmin',
+  'coordinador',
   'admin',
   'senior',
   'revisor_catastral',

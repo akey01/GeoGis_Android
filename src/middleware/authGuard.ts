@@ -7,6 +7,7 @@ import {
   applyDynamicRoleConfig,
   getRoleConstraints,
   hasPermission,
+  isSuperAdminRole,
   normalizeUserRole,
   ROLE_PERMISSIONS_MATRIX,
   type CanonicalUserRole,
@@ -84,7 +85,7 @@ export async function getDynamicRoleConfig(
             row.max_vertices === null || row.max_vertices === undefined || Number(row.max_vertices) <= 0
               ? null
               : Number(row.max_vertices),
-          maxAllowedDevices: canonical === 'admin' ? 10 : 1,
+          maxAllowedDevices: canonical === 'superadmin' ? 99 : canonical === 'coordinador' ? 3 : 1,
           dxfWatermark: resolvedWatermark,
           dxfWatermarkRequired: resolvedWatermark,
           capabilities: rawCaps,
@@ -120,10 +121,11 @@ export async function ensureDeviceBindingTables(): Promise<void> {
       UPDATE public.usuario SET rol = 'demo' WHERE rol = 'viewer';
 
       UPDATE public.usuario
-      SET max_allowed_devices = CASE WHEN rol = 'admin' THEN 10 ELSE 1 END
+      SET max_allowed_devices = CASE WHEN rol = 'superadmin' THEN 99 WHEN rol IN ('coordinador', 'admin') THEN 3 ELSE 1 END
       WHERE max_allowed_devices IS NULL
-         OR (rol = 'admin' AND max_allowed_devices < 10)
-         OR (rol <> 'admin' AND max_allowed_devices <> 1);
+         OR (rol = 'superadmin' AND max_allowed_devices < 99)
+         OR (rol IN ('coordinador', 'admin') AND max_allowed_devices <> 3)
+         OR (rol NOT IN ('superadmin', 'coordinador', 'admin') AND max_allowed_devices <> 1);
 
       CREATE TABLE IF NOT EXISTS public.user_authorized_devices (
         id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -189,7 +191,7 @@ export async function ensureDeviceBindingTables(): Promise<void> {
       END $$;
     `);
 
-    const rolesToSeed: CanonicalUserRole[] = ['demo', 'operador_campo', 'revisor_catastral', 'admin'];
+    const rolesToSeed: CanonicalUserRole[] = ['demo', 'operador_campo', 'revisor_catastral', 'coordinador', 'superadmin'];
     for (const r of rolesToSeed) {
       const def = ROLE_PERMISSIONS_MATRIX[r];
       await db.query(
@@ -200,7 +202,7 @@ export async function ensureDeviceBindingTables(): Promise<void> {
           r,
           def.label,
           def.maxVerticesPerCalculation,
-          r === 'admin' ? 10 : 1,
+          r === 'superadmin' ? 99 : r === 'coordinador' ? 3 : 1,
           def.dxfWatermarkRequired,
           JSON.stringify({ ...def.capabilities, dxf_watermark: def.dxfWatermarkRequired }),
         ],
@@ -417,7 +419,7 @@ export async function validateUserSessionAccess(params: {
     );
 
     let canonicalRole: CanonicalUserRole = normalizeUserRole(userRole);
-    let maxAllowedDevices = canonicalRole === 'admin' ? 10 : 1;
+    let maxAllowedDevices = canonicalRole === 'superadmin' ? 99 : canonicalRole === 'coordinador' ? 3 : 1;
 
     if (userRes.rows.length > 0) {
       const u = userRes.rows[0];
@@ -426,8 +428,7 @@ export async function validateUserSessionAccess(params: {
         return { allowed: false, reason: 'ACCOUNT_SUSPENDED' };
       }
       canonicalRole = normalizeUserRole(u.rol);
-      // Regla estricta: 1 solo equipo para cualquier rol, salvo Admin (10 equipos para pruebas)
-      maxAllowedDevices = canonicalRole === 'admin' ? 10 : 1;
+      maxAllowedDevices = canonicalRole === 'superadmin' ? 99 : canonicalRole === 'coordinador' ? 3 : 1;
     }
 
     const platform = parseDevicePlatform(userAgent);
@@ -458,7 +459,7 @@ export async function validateUserSessionAccess(params: {
     //        heartbeat (/api/auth/me) lo desconectará de inmediato por límite de 1 equipo.
     //      - Para rol admin (10 equipos): si ya alcanzó los 10 equipos activos, libera el más antiguo.
     if (endpoint === '/login') {
-      if (canonicalRole !== 'admin') {
+      if (!isSuperAdminRole(canonicalRole)) {
         await client.query(
           `UPDATE public.user_authorized_devices
            SET is_active = FALSE
@@ -601,7 +602,7 @@ export async function validateUserSessionAccess(params: {
     );
 
     const distinctIps = ipWindowRes.rows[0]?.distinct_ips ?? 1;
-    if (distinctIps > 2 && canonicalRole !== 'admin') {
+    if (distinctIps > 2 && !isSuperAdminRole(canonicalRole)) {
       await client.query('ROLLBACK');
       return {
         allowed: false,
@@ -687,7 +688,7 @@ export async function enforceAuthAndDeviceGuard(
   const canonicalRole = normalizeUserRole(session.role);
   await getDynamicRoleConfig(canonicalRole);
 
-  if (options?.requireAdmin && canonicalRole !== 'admin') {
+  if (options?.requireAdmin && !isSuperAdminRole(canonicalRole)) {
     return {
       ok: false,
       response: NextResponse.json(

@@ -156,13 +156,15 @@ export async function POST(request: Request) {
           rol: canonicalRole,
           canonicalRole,
           activo: Boolean(userData.activo),
-          maxAllowedDevices: canonicalRole === 'admin' ? 10 : 1,
+          maxAllowedDevices:
+            canonicalRole === 'superadmin' ? 99 : canonicalRole === 'coordinador' ? 3 : 1,
           maxVerticesPerCalculation: constraints.maxVerticesPerCalculation,
           roleConfig: roleConfig || {
             role: canonicalRole,
             label: constraints.label,
             maxVerticesPerCalculation: constraints.maxVerticesPerCalculation,
-            maxAllowedDevices: canonicalRole === 'admin' ? 10 : 1,
+            maxAllowedDevices:
+              canonicalRole === 'superadmin' ? 99 : canonicalRole === 'coordinador' ? 3 : 1,
             dxfWatermark: constraints.dxfWatermarkRequired,
             capabilities: constraints.capabilities,
           },
