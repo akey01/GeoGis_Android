@@ -8,7 +8,8 @@ export type CanonicalUserRole =
   | 'demo'
   | 'operador_campo'
   | 'revisor_catastral'
-  | 'admin';
+  | 'admin'
+  | 'superadmin';
 
 export type LegacyUserRole = 'viewer' | 'junior' | 'senior';
 
@@ -78,7 +79,12 @@ export function normalizeUserRole(role?: string | null): CanonicalUserRole {
   if (!role) return 'demo';
   const clean = role.toLowerCase().trim();
   switch (clean) {
+    case 'superadmin':
+    case 'super_admin':
+    case 'root':
+      return 'superadmin';
     case 'admin':
+    case 'org_admin':
       return 'admin';
     case 'revisor_catastral':
     case 'senior':
@@ -91,6 +97,10 @@ export function normalizeUserRole(role?: string | null): CanonicalUserRole {
     default:
       return 'demo';
   }
+}
+
+export function isSuperAdminRole(role?: AnyUserRole | string | null): boolean {
+  return normalizeUserRole(role) === 'superadmin';
 }
 
 export const ROLE_PERMISSIONS_MATRIX: Record<CanonicalUserRole, RoleConstraints> = {
@@ -165,9 +175,32 @@ export const ROLE_PERMISSIONS_MATRIX: Record<CanonicalUserRole, RoleConstraints>
   },
   admin: {
     role: 'admin',
-    label: 'Administrador General',
+    label: 'Administrador de Paquete (Pro / Corporativo)',
     maxVerticesPerCalculation: Number.MAX_SAFE_INTEGER,
-    maxAllowedDevices: 10,
+    maxAllowedDevices: 3,
+    dxfWatermarkRequired: false,
+    capabilities: {
+      transform: true,
+      view_map: true,
+      polygon_calculation: true,
+      export_dxf: true,
+      export_csv: true,
+      export_pdf: true,
+      export_reports: true,
+      satellite_imagery: true,
+      copy_clipboard: true,
+      print_view: true,
+      edit_datum_params: true,
+      overlap_analysis: true,
+      manage_users: true,
+      manage_devices: true,
+    },
+  },
+  superadmin: {
+    role: 'superadmin',
+    label: 'Superadmin Plataforma (PCRM C.A.)',
+    maxVerticesPerCalculation: Number.MAX_SAFE_INTEGER,
+    maxAllowedDevices: 99,
     dxfWatermarkRequired: false,
     capabilities: {
       transform: true,
