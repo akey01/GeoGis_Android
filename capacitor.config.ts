@@ -13,7 +13,7 @@ export interface CapacitorConfig {
 
 const config: CapacitorConfig = {
   appId: 'com.geogis6.mobile',
-  appName: 'GeoGIS6 Mobile',
+  appName: 'GeoCerm6',
   webDir: 'out',
   server: {
     // Offline-first static bundle from Next.js `out/` (server.url intentionally omitted)

@@ -1079,7 +1079,7 @@ export default function DashboardMobile({
         <div className="hidden sm:flex w-full max-w-[960px] mb-2.5 px-3 py-1.5 bg-[#0b1326] border border-[#222a3d] rounded-xl items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <span className="px-2 py-0.5 rounded bg-[#4cd7f6]/15 border border-[#4cd7f6]/30 font-mono text-[10px] font-bold text-[#4cd7f6]">
-              GEOGIS6 ANDROID UI
+              AKEYGIS6 ANDROID UI
             </span>
             <span className="text-xs text-[#bcc9cd]">
               Stitch Fidelity Dark + Mobile Topographer GNSS + Localizador de Parcelas
@@ -1174,7 +1174,7 @@ export default function DashboardMobile({
                     ? 'bg-[#4edea3]/15 border-[#4edea3]/40 text-[#4edea3]'
                     : 'bg-[#171f33] border-[#ffb95f]/40 text-[#ffb95f]'
                 )}
-                title={user ? 'Cuenta GeoGIS6' : 'Iniciar Sesión Cloud'}
+                title={user ? 'Cuenta AkeyGIS6' : 'Iniciar Sesión Cloud'}
               >
                 {user ? <User className="w-3.5 h-3.5" /> : <LogIn className="w-3.5 h-3.5" />}
                 <span className="max-w-[56px] truncate">
@@ -2178,7 +2178,7 @@ export default function DashboardMobile({
                         const url = URL.createObjectURL(blob);
                         const a = document.createElement('a');
                         a.href = url;
-                        a.download = `${(projectMeta?.nombre || 'proyecto').replace(/\s+/g, '_')}_geogis6.json`;
+                        a.download = `${(projectMeta?.nombre || 'proyecto').replace(/\s+/g, '_')}_akeygis6.json`;
                         document.body.appendChild(a);
                         a.click();
                         document.body.removeChild(a);
@@ -2367,7 +2367,7 @@ export default function DashboardMobile({
             <div className="w-full max-w-md rounded-2xl bg-[#131b2e] border border-[#4edea3]/45 shadow-2xl overflow-hidden">
               <div className="px-4 py-3 border-b border-[#222a3d] flex items-center justify-between bg-[#0b1326]">
                 <div className="text-sm font-bold text-white">
-                  {otaInfo.hasUpdate ? '🚀 Nueva Versión APK Disponible' : '🔄 Actualizaciones GeoGIS6 APK'}
+                  {otaInfo.hasUpdate ? '🚀 Nueva Versión APK Disponible' : '🔄 Actualizaciones AkeyGIS6 APK'}
                 </div>
                 <button
                   type="button"

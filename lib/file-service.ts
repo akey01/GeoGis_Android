@@ -393,7 +393,7 @@ export const FileService = {
           }
 
           if (!data.meta || !data.parcels) {
-            reject(new Error("El archivo JSON no tiene el formato de proyecto válido de GeoGIS6."));
+            reject(new Error("El archivo JSON no tiene el formato de proyecto válido de AkeyGIS6."));
             return;
           }
 
@@ -1012,7 +1012,7 @@ export const FileService = {
     let kml = `<?xml version="1.0" encoding="UTF-8"?>
 <kml xmlns="http://www.opengis.net/kml/2.2">
   <Document>
-    <name>${projectName} — GeoGIS6</name>
+    <name>${projectName} — AkeyGIS6</name>
     <Placemark>
       <name>${projectName}</name>
       <Polygon>
@@ -1037,7 +1037,7 @@ export const FileService = {
 
   /**
    * Export to TXT (Comma Separated: ID,Este,Norte,H/Z)
-   * Compatible with GeoGIS6 import format (UTM Coordinates + Satellite Elevation)
+   * Compatible with AkeyGIS6 import format (UTM Coordinates + Satellite Elevation)
    */
   async exportTXT(results: any[], projectName: string = 'PARCELA', fetchSatelliteElevation: boolean = true) {
     let processedResults = results;

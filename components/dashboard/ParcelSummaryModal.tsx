@@ -140,7 +140,7 @@ export default function ParcelSummaryModal({
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <span className="text-[10px] font-extrabold uppercase tracking-widest text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20">
-                  GeoGIS6 · Control Catastral
+                  AkeyGIS6 · Control Catastral
                 </span>
                 <span className="text-[10px] text-slate-400 font-mono">
                   {projectTitle}

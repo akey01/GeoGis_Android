@@ -100,7 +100,7 @@ export async function mobileApiFetch(
   }
   throw lastError instanceof Error
     ? lastError
-    : new Error('No se pudo conectar con los servidores de GeoGIS6');
+    : new Error('No se pudo conectar con los servidores de AkeyGIS6');
 }
 
 export interface BackendHealthStatus {

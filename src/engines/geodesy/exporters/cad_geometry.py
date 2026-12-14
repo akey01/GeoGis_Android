@@ -1729,7 +1729,7 @@ def render_adaptive_construction_tables(
         msp.doc.layers.new('COPYRIGHT', dxfattribs={'color': 8})
     annex_copy_h = min(text_h * 0.55, margin * 0.42)
     msp.add_text(
-        '© 2026 GeoGIS v.6',
+        '© 2026 AkeyGIS6',
         dxfattribs={'height': annex_copy_h, 'layer': 'COPYRIGHT', 'style': text_style},
     ).set_placement(
         (annex_inner_x + annex_inner_w, annex_outer_y + margin * 0.5),

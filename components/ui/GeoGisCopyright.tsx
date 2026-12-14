@@ -17,7 +17,7 @@ export default function GeoGisCopyright({ variant = 'map', className }: GeoGisCo
           className,
         )}
       >
-        © 2026 GeoGIS v.6
+        © 2026 GeoCerm6 by PCRM C.A.
       </div>
     );
   }
@@ -29,7 +29,7 @@ export default function GeoGisCopyright({ variant = 'map', className }: GeoGisCo
         className,
       )}
     >
-      © 2026 GeoGIS v.6
+      © 2026 GeoCerm6 by PCRM C.A.
     </div>
   );
 }

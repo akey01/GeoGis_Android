@@ -34,6 +34,13 @@ import type { BackendHealthStatus } from '@/lib/mobileApi';
 interface AuthProjectsScreenProps {
   deviceId: string;
   user: CloudUser | null;
+  activeOrganization?: {
+    id: string;
+    name: string;
+    planTier: string;
+    logoDarkUrl?: string | null;
+  } | null;
+  maxAndroidDevices?: number | null;
   projects: SyncedProject[];
   selectedProject: SyncedProject | null;
   cloudSyncing: boolean;
@@ -58,6 +65,8 @@ interface AuthProjectsScreenProps {
 export default function AuthProjectsScreen({
   deviceId,
   user,
+  activeOrganization,
+  maxAndroidDevices,
   projects,
   selectedProject,
   cloudSyncing,
@@ -189,9 +198,18 @@ export default function AuthProjectsScreen({
 
         <div className="flex items-center justify-between mt-1 px-0.5 gap-2">
           <div className="flex items-center gap-2 min-w-0">
-            <GeoGisLogo variant="horizontal" className="h-10" />
-            <span className="bg-[#2f3445] text-[#10B981] border border-[#10B981]/30 font-stitch-mono text-[9.5px] px-1.5 py-0.5 rounded uppercase tracking-widest font-bold shrink-0">
-              Mobile
+            <GeoGisLogo
+              variant="horizontal"
+              customLogoUrl={
+                activeOrganization && activeOrganization.planTier !== 'personal'
+                  ? activeOrganization.logoDarkUrl
+                  : null
+              }
+              organizationName={activeOrganization?.name}
+              className="h-10"
+            />
+            <span className="bg-[#2f3445] text-teal-300 border border-teal-500/30 font-stitch-mono text-[9.5px] px-1.5 py-0.5 rounded uppercase tracking-widest font-bold shrink-0">
+              {activeOrganization ? activeOrganization.planTier : 'Mobile'}
             </span>
           </div>
 
@@ -229,7 +247,15 @@ export default function AuthProjectsScreen({
             </span>
           </div>
           <span className="bg-[#4edea3]/15 text-[#4edea3] font-stitch-mono text-[9.5px] font-bold px-1.5 py-0.5 rounded shrink-0 ml-1">
-            {user ? user.rol.toUpperCase() : 'SIN SESIÓN'}
+            {user
+              ? `${user.rol.toUpperCase()}${
+                  maxAndroidDevices !== undefined && maxAndroidDevices !== null
+                    ? ` · ${maxAndroidDevices} DISP`
+                    : maxAndroidDevices === null
+                      ? ' · ILIM'
+                      : ''
+                }`
+              : 'SIN SESIÓN'}
           </span>
         </div>
 
@@ -281,7 +307,7 @@ export default function AuthProjectsScreen({
                   aria-label="Usuario o correo"
                   type="text"
                   autoComplete="username"
-                  placeholder="usuario o correo@geogis.net"
+                  placeholder="usuario o correo@geocerm6.com"
                   value={operatorEmail}
                   onChange={(e) => setOperatorEmail(e.target.value)}
                   className="w-full h-11 bg-[#080e1d] text-[#dde2f8] placeholder:text-[#869397]/70 font-stitch-mono text-[12.5px] rounded-lg pl-9 pr-3 focus:outline-none border border-[#242a3a] focus:border-[#4cd7f6]/50"
@@ -294,7 +320,7 @@ export default function AuthProjectsScreen({
                   aria-label="Contraseña"
                   type="password"
                   autoComplete="current-password"
-                  placeholder="Contraseña de cuenta GeoGIS6"
+                  placeholder="Contraseña de cuenta GeoCerm6"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   className="w-full h-11 bg-[#080e1d] text-[#dde2f8] placeholder:text-[#869397]/70 font-stitch-mono text-[12.5px] rounded-lg pl-9 pr-3 focus:outline-none border border-[#242a3a] focus:border-[#4cd7f6]/50"

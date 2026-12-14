@@ -465,7 +465,7 @@ export function buildAclaratoriaDocxDocument(data: AclaratoriaCatastralData): Do
   });
 
   return new Document({
-    creator: 'GeoGIS v.6',
+    creator: 'AkeyGIS6',
     title: `Informe Técnico de Aclaratoria - ${inmueble.denominacion}`,
     description: 'Informe Técnico Municipal de Aclaratoria de Linderos, Medidas y Coordenadas',
     sections: [
@@ -498,7 +498,7 @@ export function buildAclaratoriaDocxDocument(data: AclaratoriaCatastralData): Do
               new Paragraph({
                 alignment: AlignmentType.RIGHT,
                 children: [
-                  new TextRun({ text: '© 2026 GeoGIS v.6   ·   Página ', size: 16, color: TEXT_MUTED, font: 'Calibri' }),
+                  new TextRun({ text: '© 2026 AkeyGIS6   ·   Página ', size: 16, color: TEXT_MUTED, font: 'Calibri' }),
                   new TextRun({ children: [PageNumber.CURRENT], size: 16, color: TEXT_MUTED, font: 'Calibri' }),
                   new TextRun({ text: ' de ', size: 16, color: TEXT_MUTED, font: 'Calibri' }),
                   new TextRun({ children: [PageNumber.TOTAL_PAGES], size: 16, color: TEXT_MUTED, font: 'Calibri' }),

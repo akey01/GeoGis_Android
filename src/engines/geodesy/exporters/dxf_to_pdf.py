@@ -449,8 +449,8 @@ def render_doc_to_pdf(
 
     os.makedirs(os.path.dirname(os.path.abspath(pdf_output_path)), exist_ok=True)
     pdf_canvas = rl_canvas.Canvas(pdf_output_path, pagesize=(A3_WIDTH_PT, A3_HEIGHT_PT))
-    pdf_canvas.setTitle('Plano Topografico Catastral GeoGis')
-    pdf_canvas.setCreator('GeoGis CAD Engine (ezdxf + svglib + reportlab)')
+    pdf_canvas.setTitle('Plano Topografico Catastral AkeyGIS6')
+    pdf_canvas.setCreator('AkeyGIS6 CAD Engine (ezdxf + svglib + reportlab)')
 
     svg_files: List[str] = []
     rendered_pages = 0

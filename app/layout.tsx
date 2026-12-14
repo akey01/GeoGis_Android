@@ -28,12 +28,12 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "GeoGIS6 Mobile",
-  description: "App Móvil Cartográfica y Transformación Geodésica La Canoa ↔ REGVEN",
+  title: "GeoCerm6 Mobile — PCRM C.A.",
+  description: "App Móvil Cartográfica y Transformación Geodésica La Canoa ↔ REGVEN — GeoCerm6 by PCRM C.A.",
   icons: {
-    icon: [{ url: "/images/geogis6-isotipo.png", type: "image/png" }],
-    shortcut: "/images/geogis6-isotipo.png",
-    apple: "/images/geogis6-isotipo.png",
+    icon: [{ url: "/images/akeygis6-isotipo.png", type: "image/png" }],
+    shortcut: "/images/akeygis6-isotipo.png",
+    apple: "/images/akeygis6-isotipo.png",
   },
 };
 

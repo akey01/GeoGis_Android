@@ -1130,7 +1130,7 @@ def main():
         # Marca de agua diagonal sobre el polígono / área de dibujo
         draw_centered_text(
             msp, cx, cy + wm_h_main * 0.8, wm_h_main,
-            'VERSION DEMO - GEOGIS6 - SIN VALIDEZ CATASTRAL OFICIAL',
+            'VERSION DEMO - AKEYGIS6 - SIN VALIDEZ CATASTRAL OFICIAL',
             rotation=30, layer=wm_layer, style=text_style
         )
         draw_centered_text(
@@ -1153,7 +1153,7 @@ def main():
         doc.layers.new('COPYRIGHT', dxfattribs={'color': 8})
     copy_h = min(text_h * 0.55, margin * 0.42)
     msp.add_text(
-        '© 2026 GeoGIS v.6',
+        '© 2026 AkeyGIS6',
         dxfattribs={'height': copy_h, 'layer': 'COPYRIGHT', 'style': text_style},
     ).set_placement(
         (inner['x'] + inner['w'], outer['y'] + margin * 0.5),

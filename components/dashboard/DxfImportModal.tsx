@@ -392,7 +392,7 @@ export default function DxfImportModal({ onClose }: DxfImportModalProps) {
         <div className="flex items-center justify-between p-4 border-b border-slate-800">
           <div className="flex items-center gap-2">
             <MapPin className="w-5 h-5 text-emerald-400" />
-            <h2 className="text-sm font-bold text-white uppercase tracking-wider">GeoGIS6 · Importar DXF / DWG</h2>
+            <h2 className="text-sm font-bold text-white uppercase tracking-wider">AkeyGIS6 · Importar DXF / DWG</h2>
           </div>
           <button onClick={onClose} className="text-slate-500 hover:text-white transition-colors p-1">
             <X className="w-5 h-5" />

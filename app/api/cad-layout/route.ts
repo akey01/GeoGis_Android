@@ -78,7 +78,7 @@ export async function POST(request: Request) {
   body.watermark = shouldWatermark;
   if (body.metadata && typeof body.metadata === 'object') {
     if (shouldWatermark) {
-      body.metadata.demoWatermark = 'MODO DEMO - GEOGIS6';
+      body.metadata.demoWatermark = 'MODO DEMO - AKEYGIS6';
     } else {
       delete body.metadata.demoWatermark;
     }

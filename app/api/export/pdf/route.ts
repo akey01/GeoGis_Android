@@ -113,7 +113,7 @@ export async function POST(request: Request) {
       body.metadata = {};
     }
     if (shouldWatermark) {
-      body.metadata.demoWatermark = 'MODO DEMO - GEOGIS6';
+      body.metadata.demoWatermark = 'MODO DEMO - AKEYGIS6';
     } else {
       delete body.metadata.demoWatermark;
     }

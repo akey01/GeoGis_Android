@@ -1,6 +1,6 @@
 {
   "appId": "com.geogis6.mobile",
-  "appName": "GeoGIS6 Mobile",
+  "appName": "GeoCerm6",
   "webDir": "out",
   "server": {
     "androidScheme": "https",

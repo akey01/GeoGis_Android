@@ -446,7 +446,7 @@ export default function PointLocateScreen({
     ctx.fillStyle = '#4edea3';
     ctx.font = `700 ${fontBig}px monospace`;
     ctx.fillText(
-      `GEOGIS6 · PARCELA ${parcel.code} · ${target.id} (${target.code})`,
+      `AKEYGIS6 · PARCELA ${parcel.code} · ${target.id} (${target.code})`,
       padX,
       height - barH + Math.round(barH * 0.38),
     );

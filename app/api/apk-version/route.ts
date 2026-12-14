@@ -27,7 +27,7 @@ const FALLBACK_MANIFEST = {
   bundleUrl: 'https://geogis6-android.onrender.com/api/ota-bundle',
   bundleSha256: null,
   releaseApiUrl: 'https://api.github.com/repos/akey01/GeoGis_Android/releases/latest',
-  notes: 'GeoGIS6 Android Mobile Topographer + Parcelas + Proyectos Offline + OTA Live Update.',
+  notes: 'AkeyGIS6 Android Mobile Topographer + Parcelas + Proyectos Offline + OTA Live Update.',
 };
 
 let cachedManifest: { data: Record<string, any>; ts: number } | null = null;

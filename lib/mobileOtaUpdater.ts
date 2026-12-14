@@ -66,7 +66,7 @@ export async function checkOtaManifest(): Promise<OtaUpdateStatus> {
   let bestBundleUrl: string | null = null;
   let bestBundleSha256: string | null = null;
   let bestApkUrl = APK_DOWNLOAD_URL;
-  let bestNotes = 'GeoGIS6 Mobile actualizado a la última versión estable.';
+  let bestNotes = 'AkeyGIS6 Mobile actualizado a la última versión estable.';
   let healthyApiBase: string | null = null;
 
   try {

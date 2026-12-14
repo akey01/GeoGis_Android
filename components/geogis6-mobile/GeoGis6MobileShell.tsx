@@ -107,6 +107,13 @@ export default function GeoGis6MobileShell() {
   const [deviceId, setDeviceId] = useState<string>('apk_rover');
   const [authToken, setAuthToken] = useState<string | null>(null);
   const [user, setUser] = useState<CloudUser | null>(null);
+  const [activeOrg, setActiveOrg] = useState<{
+    id: string;
+    name: string;
+    planTier: string;
+    logoDarkUrl?: string | null;
+  } | null>(null);
+  const [maxAndroidDevices, setMaxAndroidDevices] = useState<number | null>(null);
 
   const [projects, setProjects] = useState<SyncedProject[]>([]);
   const [selectedProject, setSelectedProject] = useState<SyncedProject | null>(null);
@@ -402,6 +409,16 @@ export default function GeoGis6MobileShell() {
       setAuthToken(savedAuth.token);
       setUser(savedAuth.user);
     }
+    try {
+      const rawOrg = localStorage.getItem('geocerm6_mobile_org_v1');
+      if (rawOrg) {
+        const parsedOrg = JSON.parse(rawOrg);
+        if (parsedOrg?.activeOrg) setActiveOrg(parsedOrg.activeOrg);
+        if (parsedOrg?.maxAndroidDevices !== undefined) {
+          setMaxAndroidDevices(parsedOrg.maxAndroidDevices);
+        }
+      }
+    } catch {}
 
     const cachedProjects = loadLocalProjects();
     if (cachedProjects.length > 0) {
@@ -551,7 +568,7 @@ export default function GeoGis6MobileShell() {
       if (next.hasUpdate) {
         setShowOtaModal(true);
       } else if (manual) {
-        notify(`GeoGIS6 v${APP_VERSION_NAME} está al día`);
+        notify(`GeoCerm6 v${APP_VERSION_NAME} está al día`);
       }
     },
     [notify],
@@ -721,7 +738,7 @@ export default function GeoGis6MobileShell() {
         throw new Error(
           navigator.onLine === false
             ? 'Sin conexión a internet. Usa "Trabajar sin conexión" para acceder a tus proyectos locales.'
-            : err?.message || 'No se pudo conectar con los servidores de GeoGIS6.',
+            : err?.message || 'No se pudo conectar con los servidores de GeoCerm6.',
         );
       }
 
@@ -733,6 +750,26 @@ export default function GeoGis6MobileShell() {
       saveSavedAuth(data.token, data.user);
       setAuthToken(data.token);
       setUser(data.user);
+      if (data.activeOrganization) {
+        const nextOrg = {
+          id: String(data.activeOrganization.id),
+          name: String(data.activeOrganization.name || 'GeoCerm6'),
+          planTier: String(data.activeOrganization.planTier || 'personal'),
+          logoDarkUrl: data.activeOrganization.logoDarkUrl || null,
+        };
+        const nextMax =
+          data.planLimits?.maxAndroidDevices !== undefined
+            ? data.planLimits.maxAndroidDevices
+            : data.user?.maxAllowedDevices ?? null;
+        setActiveOrg(nextOrg);
+        setMaxAndroidDevices(nextMax);
+        try {
+          localStorage.setItem(
+            'geocerm6_mobile_org_v1',
+            JSON.stringify({ activeOrg: nextOrg, maxAndroidDevices: nextMax }),
+          );
+        } catch {}
+      }
       setBackendHealth((prev) => ({
         ...prev,
         navigatorOnline: true,
@@ -773,6 +810,11 @@ export default function GeoGis6MobileShell() {
     clearSavedAuth();
     setAuthToken(null);
     setUser(null);
+    setActiveOrg(null);
+    setMaxAndroidDevices(null);
+    try {
+      localStorage.removeItem('geocerm6_mobile_org_v1');
+    } catch {}
     // Conserva los proyectos alojados en el dispositivo
     const deviceProjects = loadLocalProjects();
     setProjects(deviceProjects);
@@ -1207,12 +1249,28 @@ export default function GeoGis6MobileShell() {
                 title="Autenticación y Proyectos"
                 className="w-9 h-9 rounded-lg bg-[#151b2b] hover:bg-[#242a3a] border border-[#242a3a] flex items-center justify-center transition-colors shrink-0"
               >
-                <GeoGisLogo variant="icon" className="w-8 h-8" />
+                <GeoGisLogo
+                  variant="icon"
+                  customLogoUrl={
+                    activeOrg && activeOrg.planTier !== 'personal'
+                      ? activeOrg.logoDarkUrl
+                      : null
+                  }
+                  organizationName={activeOrg?.name}
+                  className="w-8 h-8"
+                />
               </button>
-              <div className="flex flex-col">
-                <h1 className="font-stitch-headline text-[18px] font-semibold tracking-tight uppercase text-[#dde2f8] leading-none">
-                  {SCREEN_TITLES[activeScreen]}
-                </h1>
+              <div className="flex flex-col min-w-0">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <h1 className="font-stitch-headline text-[17px] font-semibold tracking-tight uppercase text-[#dde2f8] leading-none truncate">
+                    {SCREEN_TITLES[activeScreen]}
+                  </h1>
+                  {activeOrg && (
+                    <span className="px-1.5 py-0.5 rounded bg-teal-500/15 border border-teal-500/30 font-stitch-mono text-[8.5px] font-bold uppercase text-teal-300 truncate max-w-[100px]">
+                      {activeOrg.name}
+                    </span>
+                  )}
+                </div>
                 <span
                   className="font-stitch-mono text-[10px] tracking-widest uppercase flex items-center gap-1 mt-0.5"
                   style={{
@@ -1306,6 +1364,8 @@ export default function GeoGis6MobileShell() {
           <AuthProjectsScreen
             deviceId={deviceId}
             user={user}
+            activeOrganization={activeOrg}
+            maxAndroidDevices={maxAndroidDevices}
             projects={projects}
             selectedProject={selectedProject}
             cloudSyncing={cloudSyncing}
@@ -1559,7 +1619,7 @@ export default function GeoGis6MobileShell() {
               <span className="font-stitch-headline text-[14px] font-bold text-[#dde2f8]">
                 {otaState.hasUpdate
                   ? 'Nueva actualización disponible'
-                  : 'Actualizaciones GeoGIS6'}
+                  : 'Actualizaciones GeoCerm6'}
               </span>
               {!otaState.installing && (
                 <button

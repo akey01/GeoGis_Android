@@ -252,7 +252,7 @@ export function mergeCloudProjectsWithLocal(
       syncHighlight: false,
       defaultCrs: prev?.defaultCrs || 'regven',
       activeParcelCode: prev?.activeParcelCode || '',
-      sectorLabel: prev?.sectorLabel || 'GeoGIS6 Cloud',
+      sectorLabel: prev?.sectorLabel || 'AkeyGIS6 Cloud',
       source: 'cloud',
       syncState: 'synced',
       updatedAt: row.actualizado || prev?.updatedAt,
@@ -273,7 +273,7 @@ export function serializeProjectForCloud(
       nombre: project.name,
       notas: project.sectorLabel || '',
       defaultCrs: project.defaultCrs,
-      source: 'GeoGIS6 Android',
+      source: 'AkeyGIS6 Android',
     },
     parcels: (parcels || []).map((p) => ({
       id: p.id,

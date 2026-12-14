@@ -101,7 +101,7 @@ export default function ProfileModal({ open, onClose }: ProfileModalProps) {
                   </div>
                 ) : (
                   <>
-                    <p className="text-[10px] font-bold uppercase tracking-widest text-emerald-400 mb-0.5">GeoGIS6 · Perfil de Usuario</p>
+                    <p className="text-[10px] font-bold uppercase tracking-widest text-emerald-400 mb-0.5">AkeyGIS6 · Perfil de Usuario</p>
                     <h2 className="text-base font-bold text-slate-100">{profile?.nombre ?? '—'}</h2>
                     <p className="text-xs text-slate-400 mt-0.5">@{profile?.username ?? '—'}</p>
                     {rol && (

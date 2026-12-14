@@ -86,7 +86,7 @@ export default function LoginPage() {
                 autoCapitalize="none"
                 autoCorrect="off"
                 spellCheck={false}
-                placeholder="usuario@geogis6.com"
+                placeholder="usuario@akeygis6.com"
                 required
                 className="bg-slate-950/50 border-slate-800 focus:border-emerald-500/50 text-emerald-400 placeholder:text-slate-700"
               />

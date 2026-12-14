@@ -593,7 +593,7 @@ export function geoToUtmGrs80(latDeg: number, lngDeg: number, huso = 19) {
 }
 
 export function buildCivilCadTxt(parcel: FieldParcel, crs: CrsMode): string {
-  const header = `# GEOGIS6 MOBILE v${APP_VERSION_NAME} - PARCELA ${parcel.code} (${parcel.location})\n# DATUM: ${
+  const header = `# AKEYGIS6 MOBILE v${APP_VERSION_NAME} - PARCELA ${parcel.code} (${parcel.location})\n# DATUM: ${
     crs === 'regven' ? `REGVEN ${parcel.huso}N (RIGIDA02)` : `PSAD56 LA CANOA ${parcel.huso}N`
   }\n# ID,ESTE,NORTE,COTA,CODIGO`;
   const rows = parcel.vertices.map((v) => {

@@ -55,7 +55,7 @@ export function RegisterForm() {
         <div className="flex flex-col items-center mb-8 text-center">
           <GeoGisLogo variant="horizontal" className="h-11 mb-3" />
           <h2 className="text-base font-bold text-white uppercase tracking-wider">Registro Seguro</h2>
-          <p className="text-slate-400 text-xs mt-1">Crea tu cuenta en GeoGIS6</p>
+          <p className="text-slate-400 text-xs mt-1">Crea tu cuenta en GeoCerm6 by PCRM C.A.</p>
         </div>
 
         <form action={handleSubmit} className="space-y-5">

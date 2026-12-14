@@ -195,7 +195,7 @@ export async function exportParcelSummaryExcel(parcels: Parcel[], projectTitle?:
   const totalHa = totalArea / 10000;
 
   const wb = new ExcelJS.Workbook();
-  wb.creator = 'Sistema GeoGIS6';
+  wb.creator = 'Sistema AkeyGIS6';
   wb.created = new Date();
 
   // ── HOJA 1: RESUMEN DE CONTROL DE PARCELAS ──
@@ -215,7 +215,7 @@ export async function exportParcelSummaryExcel(parcels: Parcel[], projectTitle?:
     { key: 'col10', width: 45 }, // Observaciones
   ];
 
-  wsSummary.addRow(['SISTEMA GEOGIS6 - CONTROL CATASTRAL Y GEODÉSICO DE VENEZUELA']);
+  wsSummary.addRow(['SISTEMA AKEYGIS6 - CONTROL CATASTRAL Y GEODÉSICO DE VENEZUELA']);
   wsSummary.addRow(['TABLA RESUMEN DE CONTROL DE PARCELAS']);
   wsSummary.addRow([]);
   wsSummary.addRow(['PROYECTO:', cleanTitle.toUpperCase()]);
@@ -290,7 +290,7 @@ export async function exportParcelSummaryExcel(parcels: Parcel[], projectTitle?:
     { key: 'col10', width: 30 }, // Descripción
   ];
 
-  wsVertices.addRow(['SISTEMA GEOGIS6 - DESGLOSE DE VÉRTICES POR PARCELA']);
+  wsVertices.addRow(['SISTEMA AKEYGIS6 - DESGLOSE DE VÉRTICES POR PARCELA']);
   wsVertices.addRow(['PROYECTO:', cleanTitle.toUpperCase()]);
   wsVertices.addRow(['FECHA:', new Date().toLocaleDateString('es-VE')]);
   wsVertices.addRow([]);
