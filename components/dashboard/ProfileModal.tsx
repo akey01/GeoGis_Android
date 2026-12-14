@@ -20,7 +20,9 @@ interface ProfileModalProps {
 }
 
 const ROL_LABELS: Record<string, { label: string; color: string }> = {
-  admin:             { label: 'Administrador del Sistema',       color: 'text-red-400 bg-red-500/10 border-red-500/30' },
+  superadmin:        { label: 'SuperAdministrador (PCRM C.A.)',   color: 'text-amber-300 bg-amber-500/15 border-amber-500/40' },
+  coordinador:       { label: 'Coordinador (PRO / Empresarial)', color: 'text-teal-300 bg-teal-500/15 border-teal-500/40' },
+  admin:             { label: 'Coordinador (PRO / Empresarial)', color: 'text-teal-300 bg-teal-500/15 border-teal-500/40' },
   revisor_catastral: { label: 'Revisor Catastral / Inspector',   color: 'text-amber-400 bg-amber-500/10 border-amber-500/30' },
   operador_campo:    { label: 'Operador de Campo / Topógrafo',   color: 'text-blue-400 bg-blue-500/10 border-blue-500/30' },
   demo:              { label: 'Evaluación / Modo DEMO',          color: 'text-slate-400 bg-slate-500/10 border-slate-500/30' },
@@ -101,7 +103,7 @@ export default function ProfileModal({ open, onClose }: ProfileModalProps) {
                   </div>
                 ) : (
                   <>
-                    <p className="text-[10px] font-bold uppercase tracking-widest text-emerald-400 mb-0.5">AkeyGIS6 · Perfil de Usuario</p>
+                    <p className="text-[10px] font-bold uppercase tracking-widest text-teal-400 mb-0.5">GeoCerm6 Mobile · Perfil de Usuario</p>
                     <h2 className="text-base font-bold text-slate-100">{profile?.nombre ?? '—'}</h2>
                     <p className="text-xs text-slate-400 mt-0.5">@{profile?.username ?? '—'}</p>
                     {rol && (

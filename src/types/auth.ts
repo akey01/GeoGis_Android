@@ -8,10 +8,10 @@ export type CanonicalUserRole =
   | 'demo'
   | 'operador_campo'
   | 'revisor_catastral'
-  | 'admin'
+  | 'coordinador'
   | 'superadmin';
 
-export type LegacyUserRole = 'viewer' | 'junior' | 'senior';
+export type LegacyUserRole = 'viewer' | 'junior' | 'senior' | 'admin';
 
 export type AnyUserRole = CanonicalUserRole | LegacyUserRole;
 
@@ -81,11 +81,14 @@ export function normalizeUserRole(role?: string | null): CanonicalUserRole {
   switch (clean) {
     case 'superadmin':
     case 'super_admin':
+    case 'superadministrador':
     case 'root':
       return 'superadmin';
+    case 'coordinador':
+    case 'coordinator':
     case 'admin':
     case 'org_admin':
-      return 'admin';
+      return 'coordinador';
     case 'revisor_catastral':
     case 'senior':
       return 'revisor_catastral';
@@ -101,6 +104,10 @@ export function normalizeUserRole(role?: string | null): CanonicalUserRole {
 
 export function isSuperAdminRole(role?: AnyUserRole | string | null): boolean {
   return normalizeUserRole(role) === 'superadmin';
+}
+
+export function isCoordinatorRole(role?: AnyUserRole | string | null): boolean {
+  return normalizeUserRole(role) === 'coordinador';
 }
 
 export const ROLE_PERMISSIONS_MATRIX: Record<CanonicalUserRole, RoleConstraints> = {
@@ -173,9 +180,9 @@ export const ROLE_PERMISSIONS_MATRIX: Record<CanonicalUserRole, RoleConstraints>
       manage_devices: false,
     },
   },
-  admin: {
-    role: 'admin',
-    label: 'Administrador de Paquete (Pro / Corporativo)',
+  coordinador: {
+    role: 'coordinador',
+    label: 'Coordinador (Plan PRO / Empresarial)',
     maxVerticesPerCalculation: Number.MAX_SAFE_INTEGER,
     maxAllowedDevices: 3,
     dxfWatermarkRequired: false,
@@ -198,7 +205,7 @@ export const ROLE_PERMISSIONS_MATRIX: Record<CanonicalUserRole, RoleConstraints>
   },
   superadmin: {
     role: 'superadmin',
-    label: 'Superadmin Plataforma (PCRM C.A.)',
+    label: 'SuperAdministrador',
     maxVerticesPerCalculation: Number.MAX_SAFE_INTEGER,
     maxAllowedDevices: 99,
     dxfWatermarkRequired: false,
