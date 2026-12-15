@@ -183,30 +183,32 @@ export default function TransformationForm() {
           };
         }
       } else if (method === 'rigida02') {
-        // RIGIDA02: Motor local Adícora (PSAD-56 → REGVEN) con deltas editables
+        // RIGIDA02: Motor local Adícora bidireccional (La Canoa ↔ REGVEN) con deltas opcionales
         let norte = y;
         let este = x;
         if (coordType === 'geo') {
-          const utmTemp = GeoEngine.geoToUTM(x, y, huso, HAYFORD);
+          const utmTemp = GeoEngine.geoToUTM(x, y, huso, elO);
           norte = utmTemp.norte;
           este = utmTemp.este;
         } else if (coordType === 'cart') {
-          const geoTemp = GeoEngine.cartToGeo(x, y, h, HAYFORD);
-          const utmTemp = GeoEngine.geoToUTM(geoTemp.lat, geoTemp.lng, huso, HAYFORD);
+          const geoTemp = GeoEngine.cartToGeo(x, y, h, elO);
+          const utmTemp = GeoEngine.geoToUTM(geoTemp.lat, geoTemp.lng, huso, elO);
           norte = utmTemp.norte;
           este = utmTemp.este;
         }
 
+        const baseDe = adicoraCorrection?.de ?? GeoEngine.RIGIDA02_DELTA_ESTE;
+        const baseDn = adicoraCorrection?.dn ?? GeoEngine.RIGIDA02_DELTA_NORTE;
         const r02 = GeoEngine.transformRigida02([
           { id: pointId, norte_origen: norte, este_origen: este, cota_origen: h },
           { id: 'P02_AUX', norte_origen: norte, este_origen: este + 1.0, cota_origen: h },
         ], {
-          deltaEste: adicoraCorrection?.de,
-          deltaNorte: adicoraCorrection?.dn,
+          deltaEste: inv ? -baseDe : baseDe,
+          deltaNorte: inv ? -baseDn : baseDn,
           cotaGeoidal: adicoraCorrection?.cotaGeoidal,
         });
         const v = r02.resultados[0];
-        const geoD = GeoEngine.utmToGeo(v.este_regven, v.norte_regven, huso, false, GRS80);
+        const geoD = GeoEngine.utmToGeo(v.este_regven, v.norte_regven, huso, false, elD);
         result = {
           id: pointId,
           input: { este: v.este_canoa, norte: v.norte_canoa, huso, alt: h },
@@ -223,7 +225,7 @@ export default function TransformationForm() {
               Math.pow(v.norte_regven - v.norte_canoa, 2)
             ),
             qaqcPasado: r02.qaqcPasado,
-            metodo: r02.metodo,
+            metodo: inv ? 'RIGIDA02_ADICORA_CANOA_INV' : r02.metodo,
             deltaEste: r02.deltaEste,
             deltaNorte: r02.deltaNorte,
             descripcion: v.descripcion,
@@ -247,7 +249,7 @@ export default function TransformationForm() {
           result = { id: pointId, input: { x, y, alt: h }, result: r, ok: true };
         }
       } else {
-        // Badekas
+        // Badekas 10P (PATVEN-98)
         if (coordType === 'utm') {
           const geoO = GeoEngine.utmToGeo(x, y, huso, false, elO);
           const cart = GeoEngine.geoToCart(geoO.lat, geoO.lng, h, elO);
@@ -264,6 +266,7 @@ export default function TransformationForm() {
               lat: geoD.lat,
               lng: geoD.lng,
               huso,
+              metodo: 'BADEKAS_10P',
               dLineal: Math.sqrt(Math.pow(utmD.este - x, 2) + Math.pow(utmD.norte - y, 2))
             },
             ok: true
@@ -283,6 +286,7 @@ export default function TransformationForm() {
               lat: geoD.lat,
               lng: geoD.lng,
               huso,
+              metodo: 'BADEKAS_10P',
               dLineal: 0
             },
             ok: true
@@ -301,6 +305,7 @@ export default function TransformationForm() {
               lat: geoD.lat,
               lng: geoD.lng,
               huso,
+              metodo: 'BADEKAS_10P',
               dLineal: 0
             },
             ok: true
@@ -309,7 +314,7 @@ export default function TransformationForm() {
       }
 
       if (result) {
-        result.direction = routine === 'ploteo' || method === 'rigida02' ? 'canoa_regven' : direction;
+        result.direction = routine === 'ploteo' ? 'canoa_regven' : direction;
         if (result.result && result.result.huso == null) {
           result.result.huso = huso;
         }
@@ -367,7 +372,7 @@ export default function TransformationForm() {
         </div>
       </div>
 
-      {(coordType === 'utm' || method === 'dma_badekas' || method === 'dma_badekas_regven') && (
+      {coordType === 'utm' && (
         <div className="p-2.5 bg-cyan-500/10 border border-cyan-500/20 rounded-xl space-y-1.5">
           <label className="text-[10px] font-bold text-cyan-400 uppercase flex items-center gap-2 cursor-pointer">
             <input

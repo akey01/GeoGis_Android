@@ -145,7 +145,10 @@ export default function DxfImportModal({ onClose }: DxfImportModalProps) {
       return { e: v.e, n: v.n, origE: v.e, origN: v.n };
     });
 
-    if (sourceIsPsad56 && !destIsPsad56 && method === 'rigida02') {
+    if (sourceIsPsad56 !== destIsPsad56 && method === 'rigida02') {
+      const invRigida02 = !sourceIsPsad56 && destIsPsad56;
+      const baseDe = adicoraCorrection?.de ?? GeoEngine.RIGIDA02_DELTA_ESTE;
+      const baseDn = adicoraCorrection?.dn ?? GeoEngine.RIGIDA02_DELTA_NORTE;
       const r02 = GeoEngine.transformRigida02(
         srcUtmVerts.map((v, i) => ({
           id: `P${i + 1}`,
@@ -154,14 +157,15 @@ export default function DxfImportModal({ onClose }: DxfImportModalProps) {
           cota_origen: 0,
         })),
         {
-          deltaEste: adicoraCorrection?.de,
-          deltaNorte: adicoraCorrection?.dn,
+          deltaEste: invRigida02 ? -baseDe : baseDe,
+          deltaNorte: invRigida02 ? -baseDn : baseDn,
           cotaGeoidal: adicoraCorrection?.cotaGeoidal,
         }
       );
+      const destEl = destIsPsad56 ? HAYFORD : GRS80;
       const transformedVerts = srcUtmVerts.map((v, i) => {
         const res02 = r02.resultados[i];
-        const geoD = GeoEngine.utmToGeo(res02.este_regven, res02.norte_regven, huso, false, GRS80);
+        const geoD = GeoEngine.utmToGeo(res02.este_regven, res02.norte_regven, huso, false, destEl);
         const result = {
           este: res02.este_regven,
           norte: res02.norte_regven,
@@ -169,6 +173,7 @@ export default function DxfImportModal({ onClose }: DxfImportModalProps) {
           lng: geoD.lng,
           huso,
           direction: resultDir,
+          metodo: invRigida02 ? 'RIGIDA02_ADICORA_CANOA_INV' : r02.metodo,
           dLineal: Math.hypot(res02.este_regven - v.e, res02.norte_regven - v.n),
         };
         return { e: v.e, n: v.n, lat: result.lat, lng: result.lng, result };

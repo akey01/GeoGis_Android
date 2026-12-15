@@ -105,26 +105,55 @@ export default function BatchImport() {
     const elO = inv ? GRS80 : HAYFORD;
     const elD = inv ? HAYFORD : GRS80;
 
-    // ── RIGIDA02: Procesamiento en bloque con deltas de Adícora editables ──
-    if (method === 'rigida02') {
+    // ── RIGIDA02: Procesamiento en bloque con deltas de Adícora opcionales (bidireccional) ──
+    if (method === 'rigida02' && routine !== 'ploteo') {
       try {
-        const vertices = points.map((p, i) => ({
-          id: p.id || `P${i + 1}`,
-          norte_origen: p.n,
-          este_origen:  p.e,
-          cota_origen:  p.h ?? 0,
-        }));
-        const r02 = GeoEngine.transformRigida02(vertices, {
-          deltaEste: adicoraCorrection?.de,
-          deltaNorte: adicoraCorrection?.dn,
+        const utmSources = points.map((p, i) => {
+          let e = p.e;
+          let n = p.n;
+          if (coordType === 'geo') {
+            const u = GeoEngine.geoToUTM(p.e, p.n, huso, elO);
+            e = u.este;
+            n = u.norte;
+          } else if (coordType === 'cart') {
+            const g = GeoEngine.cartToGeo(p.e, p.n, p.h, elO);
+            const u = GeoEngine.geoToUTM(g.lat, g.lng, huso, elO);
+            e = u.este;
+            n = u.norte;
+          }
+          return {
+            id: p.id || `P${i + 1}`,
+            norte_origen: n,
+            este_origen: e,
+            cota_origen: p.h ?? 0,
+          };
+        });
+        const verticesForR02 =
+          utmSources.length === 1
+            ? [
+                utmSources[0],
+                {
+                  id: 'P02_AUX',
+                  norte_origen: utmSources[0].norte_origen,
+                  este_origen: utmSources[0].este_origen + 1.0,
+                  cota_origen: utmSources[0].cota_origen,
+                },
+              ]
+            : utmSources;
+
+        const baseDe = adicoraCorrection?.de ?? GeoEngine.RIGIDA02_DELTA_ESTE;
+        const baseDn = adicoraCorrection?.dn ?? GeoEngine.RIGIDA02_DELTA_NORTE;
+        const r02 = GeoEngine.transformRigida02(verticesForR02, {
+          deltaEste: inv ? -baseDe : baseDe,
+          deltaNorte: inv ? -baseDn : baseDn,
           cotaGeoidal: adicoraCorrection?.cotaGeoidal,
         });
-        const batchResults = r02.resultados.map((v, i) => {
-          const geoD = GeoEngine.utmToGeo(v.este_regven, v.norte_regven, huso, false, GRS80);
+        const batchResults = r02.resultados.slice(0, points.length).map((v, i) => {
+          const geoD = GeoEngine.utmToGeo(v.este_regven, v.norte_regven, huso, false, elD);
           return {
             id: v.id,
             parcel: points[i]?.parcel,
-            direction: 'canoa_regven' as const,
+            direction: (inv ? 'regven_canoa' : 'canoa_regven') as 'canoa_regven' | 'regven_canoa',
             input: { este: v.este_canoa, norte: v.norte_canoa, huso, alt: points[i]?.h ?? 0, desc: points[i]?.desc },
             result: {
               este: v.este_regven,
@@ -139,7 +168,7 @@ export default function BatchImport() {
                 Math.pow(v.norte_regven - v.norte_canoa, 2)
               ),
               qaqcPasado: r02.qaqcPasado,
-              metodo: r02.metodo,
+              metodo: inv ? 'RIGIDA02_ADICORA_CANOA_INV' : r02.metodo,
               deltaEste: r02.deltaEste,
               deltaNorte: r02.deltaNorte,
               descripcion: v.descripcion,
@@ -277,7 +306,7 @@ export default function BatchImport() {
           return {
             id: p.id,
             parcel: p.parcel,
-            direction,
+            direction: (inv ? 'regven_canoa' : 'canoa_regven') as 'canoa_regven' | 'regven_canoa',
             input,
             result: { 
               este: utmD.este, 
@@ -285,6 +314,7 @@ export default function BatchImport() {
               lat: geoD.lat, 
               lng: geoD.lng,
               huso: outputHuso,
+              metodo: 'BADEKAS_10P',
               dLineal: originalUtm
                 ? Math.sqrt(Math.pow(utmD.este - originalUtm.este, 2) + Math.pow(utmD.norte - originalUtm.norte, 2))
                 : 0
@@ -516,7 +546,7 @@ export default function BatchImport() {
         </div>
       )}
 
-      {(coordTypeSeleccionado === 'utm' || method === 'dma_badekas' || method === 'dma_badekas_regven') && (
+      {coordTypeSeleccionado === 'utm' && (
         <div className="p-3 bg-cyan-500/10 border border-cyan-500/20 rounded-xl space-y-2">
           <label className="text-[10px] font-bold text-cyan-400 uppercase flex items-center gap-2 cursor-pointer">
             <input 

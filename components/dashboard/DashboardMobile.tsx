@@ -319,8 +319,8 @@ export default function DashboardMobile({
   });
   const lastSyncedParcelIdRef = useRef<string | null>(null);
 
-  // Geodetic Config & Parcel State
-  const [method, setMethod] = useState<EngineMethod>('rigida02');
+  // Geodetic Config & Parcel State (Badekas 10P legal por defecto; RIGIDA02 opcional)
+  const [method, setMethod] = useState<EngineMethod>('badekas');
   const [direction, setDirection] = useState<TransformDir>('canoa_regven');
   const [huso, setHuso] = useState<number>(19);
   const [parcelName, setParcelName] = useState<string>('PARCELA-09B');

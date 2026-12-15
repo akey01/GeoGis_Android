@@ -147,7 +147,7 @@ export default function ParcelList() {
   } = useAppStore();
 
   const effectiveDirection =
-    routine === 'ploteo' || method === 'rigida02' ? 'canoa_regven' : direction;
+    routine === 'ploteo' ? 'canoa_regven' : direction;
 
   const visibleContourIds = useContourStore((s) => s.visibleParcelIds);
   const loadingContourIds = useContourStore((s) => s.loadingParcelIds);

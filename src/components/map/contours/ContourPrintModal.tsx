@@ -311,7 +311,7 @@ export default function ContourPrintModal() {
   const user = useAppStore((s) => s.user);
 
   const effectiveDirection =
-    routine === 'ploteo' || method === 'rigida02' ? 'canoa_regven' : defaultDirection;
+    routine === 'ploteo' ? 'canoa_regven' : defaultDirection;
 
   const isDemo = Boolean(user?.rol) && isDemoRole(user?.rol);
   const canPrint = user ? hasPermission(user.rol, 'print_view', user?.roleConfig?.capabilities) : true;

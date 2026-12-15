@@ -356,7 +356,7 @@ export default function MapViewer({ className }: MapViewerProps) {
   const toggleBaseLayer = useMapStore((s) => s.toggleBaseLayer);
 
   const effectiveDirection: string =
-    routine === 'ploteo' || method === 'rigida02' ? 'canoa_regven' : direction;
+    routine === 'ploteo' ? 'canoa_regven' : direction;
 
   // ── Refs reactivas para evitar recrear listeners o interacciones ────────────
   const husoRef = useRef<number>(huso);
