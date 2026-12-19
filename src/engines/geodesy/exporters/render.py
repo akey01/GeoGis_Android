@@ -30,8 +30,11 @@ if _EXPORTERS_DIR not in sys.path:
 
 from cad_geometry import (
     annotate_parcel_cad,
+    compute_outward_vertex_bisector,
     draw_segment_ticks,
     draw_utm_grid_left_top,
+    find_guaranteed_interior_point,
+    normalize_vertex_id,
     render_adaptive_construction_tables,
     render_contours_in_map_box,
     unify_parcels_exterior,
@@ -344,33 +347,252 @@ def draw_membrete(msp, box_x, box_y, box_w, box_h, metadata, print_scale, fecha,
 
 # ══════════════════════════════════════════════════════════════════════════════
 
+def _to_finite_float(val):
+    if val is None or val == '':
+        return None
+    try:
+        f = float(val)
+        return f if math.isfinite(f) else None
+    except Exception:
+        return None
+
+
 def _extract_coords(pt):
-    """Helper to extract X and Y from various payload formats."""
+    """Helper to extract finite X and Y from various payload formats."""
+    if not isinstance(pt, dict):
+        return None, None
     x, y = None, None
-    # Try direct keys
     for k_x in ('x', 'este', 'e'):
-        if k_x in pt and pt[k_x] is not None:
-            x = float(pt[k_x])
+        x = _to_finite_float(pt.get(k_x))
+        if x is not None:
             break
     for k_y in ('y', 'norte', 'n'):
-        if k_y in pt and pt[k_y] is not None:
-            y = float(pt[k_y])
+        y = _to_finite_float(pt.get(k_y))
+        if y is not None:
             break
-    # Try 'result' wrapper
-    if x is None or y is None:
-        res = pt.get('result')
-        if isinstance(res, dict):
+    for container_key in ('result', 'input'):
+        if x is not None and y is not None:
+            break
+        sub = pt.get(container_key)
+        if isinstance(sub, dict):
             if x is None:
                 for k_x in ('este', 'x', 'e'):
-                    if k_x in res and res[k_x] is not None:
-                        x = float(res[k_x])
+                    x = _to_finite_float(sub.get(k_x))
+                    if x is not None:
                         break
             if y is None:
                 for k_y in ('norte', 'y', 'n'):
-                    if k_y in res and res[k_y] is not None:
-                        y = float(res[k_y])
+                    y = _to_finite_float(sub.get(k_y))
+                    if y is not None:
                         break
     return x, y
+
+
+def render_pure_dxf(doc, msp, processed_parcels, payload, metadata, output_path, text_style='GEO_ARIAL'):
+    """
+    Exporta DXF PURO en Espacio de Modelo (R2010, metros 1:1 exactos en UTM REGVEN)
+    con todos los polígonos, líneas y vértices de un proyecto, sin plantilla A3,
+    sin cajetín, sin marcos ni tablas externas. Cada parcela escala sus textos
+    a su propio tamaño real para evitar distorsión cuando el proyecto abarca kilómetros.
+    """
+    pure_layers = {
+        'POLIGONOS': 1,   # Rojo estándar poligonales
+        'PUNTOS': 3,      # Verde vértices
+        'COTAS': 2,       # Amarillo cotas Z
+        'TEXTOS': 7,      # Blanco/Negro rótulos
+        'COPYRIGHT': 8,
+    }
+    for lname, lcolor in pure_layers.items():
+        if lname not in doc.layers:
+            doc.layers.new(lname, dxfattribs={'color': lcolor})
+        else:
+            doc.layers.get(lname).dxf.color = lcolor
+
+    min_x = min(p['min_x'] for p in processed_parcels)
+    max_x = max(p['max_x'] for p in processed_parcels)
+    min_y = min(p['min_y'] for p in processed_parcels)
+    max_y = max(p['max_y'] for p in processed_parcels)
+
+    for p_item in processed_parcels:
+        p_pts = p_item['pts']
+        p_geom = p_item['geometryType']
+        n_pts = len(p_pts)
+        if n_pts == 0:
+            continue
+
+        if p_geom == 'cerrada' and n_pts >= 3:
+            msp.add_lwpolyline(
+                [(pt['x'], pt['y']) for pt in p_pts],
+                close=True,
+                dxfattribs={'layer': 'POLIGONOS', 'const_width': 0.0},
+            )
+        elif p_geom == 'abierta' and n_pts >= 2:
+            msp.add_lwpolyline(
+                [(pt['x'], pt['y']) for pt in p_pts],
+                close=False,
+                dxfattribs={'layer': 'POLIGONOS', 'const_width': 0.0},
+            )
+
+        p_span = max(p_item['data_w'], p_item['data_h'], 1.0)
+        if p_geom != 'puntos' and n_pts >= 2 and p_item['perim'] > 0:
+            edge_lens = []
+            seg_count = n_pts if p_geom == 'cerrada' else n_pts - 1
+            for si in range(seg_count):
+                pa = p_pts[si]
+                pb = p_pts[(si + 1) % n_pts]
+                el = math.hypot(pb['x'] - pa['x'], pb['y'] - pa['y'])
+                if el > 1e-4:
+                    edge_lens.append(el)
+            min_edge = min(edge_lens) if edge_lens else p_span
+            avg_edge = p_item['perim'] / max(seg_count, 1)
+            pt_h = max(0.35, min(min_edge * 0.14, avg_edge * 0.07, p_span * 0.035, 3.0))
+        else:
+            pt_h = max(0.6, min(p_span * 0.018, 3.5))
+
+        marker_r = pt_h * 0.22
+
+        for idx, pt in enumerate(p_pts):
+            vx, vy = pt['x'], pt['y']
+            zv = _to_finite_float(pt.get('z'))
+            point_coord = (vx, vy, zv) if zv is not None else (vx, vy, 0.0)
+            msp.add_point(point_coord, dxfattribs={'layer': 'PUNTOS'})
+            draw_circle(msp, vx, vy, marker_r, layer='PUNTOS')
+
+            id_txt = normalize_vertex_id(pt.get('id'), idx + 1)
+            if p_geom == 'cerrada' and n_pts >= 3:
+                bx, by = compute_outward_vertex_bisector(
+                    idx, p_pts, p_item['is_ccw'], probe_eps=max(marker_r * 1.8, 0.02)
+                )
+                off = marker_r + pt_h * 1.05
+                draw_centered_text(
+                    msp, vx + bx * off, vy + by * off, pt_h, id_txt,
+                    layer='TEXTOS', style=text_style
+                )
+            else:
+                draw_left_text(
+                    msp, vx + marker_r + pt_h * 0.45, vy + pt_h * 0.35, pt_h, id_txt,
+                    layer='TEXTOS', style=text_style
+                )
+
+            if zv is not None and abs(zv) > 1e-4:
+                draw_left_text(
+                    msp, vx + marker_r + pt_h * 0.45, vy - pt_h * 0.95, pt_h * 0.78,
+                    f"Z:{zv:.2f}", layer='COTAS', style=text_style
+                )
+
+        p_name = p_item['nombre']
+        if p_geom == 'cerrada' and n_pts >= 3:
+            (in_x, in_y), max_clr = find_guaranteed_interior_point(p_pts, p_item['cx'], p_item['cy'])
+            inner_dim = max(min(p_item['data_w'], p_item['data_h']), 1.0)
+            lbl_h = max(0.45, min(inner_dim * 0.065, max_clr * 0.32 if max_clr > 0 else inner_dim * 0.05, 5.0))
+            area_m2 = p_item['area_mensura']
+            area_ha = area_m2 / 10000.0
+            area_txt = f"SUP: {area_ha:.4f} ha ({area_m2:.2f} m2)" if area_m2 >= 10000.0 else f"SUP: {area_m2:.2f} m2"
+            per_txt = f"PER: {p_item['perim']:.2f} m"
+            longest_len = max(len(p_name), len(area_txt), len(per_txt), 1)
+            if max_clr > 0:
+                max_fit_h = (max_clr * 1.75) / max(longest_len * 0.65, 1.0)
+                lbl_h = max(0.35, min(lbl_h, max_fit_h))
+            line_gap = lbl_h * 1.35
+            draw_centered_text(msp, in_x, in_y + line_gap, lbl_h, p_name, layer='TEXTOS', style=text_style)
+            draw_centered_text(msp, in_x, in_y, lbl_h * 0.88, area_txt, layer='TEXTOS', style=text_style)
+            draw_centered_text(msp, in_x, in_y - line_gap, lbl_h * 0.82, per_txt, layer='TEXTOS', style=text_style)
+        elif p_geom == 'abierta' and n_pts >= 2:
+            mid_i = (n_pts - 1) // 2
+            mx = (p_pts[mid_i]['x'] + p_pts[mid_i + 1]['x']) * 0.5
+            my = (p_pts[mid_i]['y'] + p_pts[mid_i + 1]['y']) * 0.5
+            draw_centered_text(
+                msp, mx, my + pt_h * 1.4, pt_h * 1.05,
+                f"{p_name} (L={p_item['perim']:.2f} m)",
+                layer='TEXTOS', style=text_style
+            )
+        elif n_pts >= 2:
+            draw_centered_text(
+                msp, p_item['cx'], p_item['cy'] + pt_h * 1.4, pt_h * 1.05,
+                f"{p_name} ({n_pts} PTS)",
+                layer='TEXTOS', style=text_style
+            )
+
+    g_w = max(max_x - min_x, 10.0)
+    g_h = max(max_y - min_y, 10.0)
+    g_cx = (min_x + max_x) * 0.5
+    g_cy = (min_y + max_y) * 0.5
+    pad = max(g_w, g_h) * 0.08
+
+    should_watermark = bool(
+        payload.get('watermark')
+        or (isinstance(metadata, dict) and metadata.get('demoWatermark'))
+    )
+    if should_watermark:
+        wm_layer = 'DEMO_WATERMARK_GEOTRANSFORMER'
+        if wm_layer not in doc.layers:
+            doc.layers.new(wm_layer, dxfattribs={'color': 1})
+        wm_h = max(1.5, min(g_w, g_h) * 0.032)
+        draw_centered_text(
+            msp, g_cx, g_cy + wm_h * 0.75, wm_h,
+            'VERSION DEMO - AKEYGIS6 - SIN VALIDEZ CATASTRAL OFICIAL',
+            rotation=30, layer=wm_layer, style=text_style
+        )
+
+    copy_label = '© 2026 GeoCerm6 by PCRM C.A.'
+    copy_h = max(0.8, min(g_w, g_h) * 0.008)
+    msp.add_text(
+        copy_label,
+        dxfattribs={'height': copy_h, 'layer': 'COPYRIGHT', 'style': text_style},
+    ).set_placement(
+        (max_x, min_y - pad * 0.45),
+        align=TextEntityAlignment.MIDDLE_RIGHT,
+    )
+
+    ext_min = (min_x - pad, min_y - pad, 0.0)
+    ext_max = (max_x + pad, max_y + pad, 0.0)
+    doc.header['$EXTMIN'] = ext_min
+    doc.header['$EXTMAX'] = ext_max
+    doc.header['$LIMMIN'] = (ext_min[0], ext_min[1])
+    doc.header['$LIMMAX'] = (ext_max[0], ext_max[1])
+
+    try:
+        from ezdxf import zoom
+        zoom.extents(msp, factor=1.08)
+    except Exception:
+        pass
+
+    view_w = max(g_w + 2.0 * pad, 20.0)
+    view_h = max(g_h + 2.0 * pad, view_w / 1.34)
+    view_aspect = max(1.34, view_w / max(1e-6, view_h))
+    try:
+        active_vports = [vp for vp in doc.viewports if str(vp.dxf.name).upper() == '*ACTIVE']
+        if not active_vports:
+            vp = doc.viewports.new('*Active')
+            active_vports = [vp]
+        for vp in active_vports:
+            vp.dxf.center = (g_cx, g_cy)
+            vp.dxf.height = view_h
+            vp.dxf.aspect_ratio = view_aspect
+            vp.dxf.target = (0.0, 0.0, 0.0)
+            vp.dxf.direction = (0.0, 0.0, 1.0)
+    except Exception as e:
+        print(f"Warning setting active viewport zoom in pure mode: {e}", file=sys.stderr)
+
+    try:
+        auditor = doc.audit()
+        if auditor.has_errors:
+            auditor.fixes
+    except Exception:
+        pass
+
+    base_no_ext = os.path.splitext(output_path)[0]
+    dxf_path = output_path if output_path.lower().endswith('.dxf') else f"{base_no_ext}.dxf"
+    doc.saveas(dxf_path)
+
+    return {
+        'status': 'success',
+        'render_mode': 'pure',
+        'parcel_count': len(processed_parcels),
+        'file': dxf_path,
+        'dxf_file': dxf_path,
+        'bounds': {'minE': min_x, 'maxE': max_x, 'minN': min_y, 'maxN': max_y},
+    }
 
 def main():
     try:
@@ -390,6 +612,7 @@ def main():
             
         payload = payload_input
         output_format = str(data.get('output_format') or payload.get('outputFormat') or 'dxf').lower()
+        render_mode = str(data.get('render_mode') or payload.get('renderMode') or 'layout').lower()
         include_svg = bool(data.get('include_svg') or payload.get('includeSvg') or False)
         satellite_overlay = bool(data.get('satellite_overlay') or payload.get('satelliteOverlay') or False)
         satellite_image_data_url = data.get('satellite_image_data_url') or payload.get('satelliteImageDataUrl') or None
@@ -582,8 +805,24 @@ def main():
             } for p in parsed_pts
         ]
 
-        if len(scaled_pts) >= (3 if p_geom_type == 'cerrada' else 2):
-            geo = calculate_geometry(scaled_pts) if len(scaled_pts) >= 3 else {'area': 0.0, 'perim': 0.0, 'signedArea': 0.0}
+        if p_geom_type == 'cerrada' and len(scaled_pts) >= 4:
+            first_pt = scaled_pts[0]
+            last_pt = scaled_pts[-1]
+            if math.hypot(last_pt['x'] - first_pt['x'], last_pt['y'] - first_pt['y']) < 1e-4:
+                scaled_pts = scaled_pts[:-1]
+
+        min_req = 1 if p_geom_type == 'puntos' else (2 if p_geom_type == 'abierta' else 3)
+        if len(scaled_pts) >= min_req:
+            if p_geom_type == 'cerrada' and len(scaled_pts) >= 3:
+                geo = calculate_geometry(scaled_pts)
+            elif p_geom_type == 'abierta' and len(scaled_pts) >= 2:
+                open_perim = sum(
+                    math.hypot(scaled_pts[i + 1]['x'] - scaled_pts[i]['x'], scaled_pts[i + 1]['y'] - scaled_pts[i]['y'])
+                    for i in range(len(scaled_pts) - 1)
+                )
+                geo = {'area': 0.0, 'perim': open_perim, 'signedArea': 0.0}
+            else:
+                geo = {'area': 0.0, 'perim': 0.0, 'signedArea': 0.0}
             area_m = abs(geo['area'])
             perim_m = geo['perim']
             is_ccw = geo['signedArea'] > 0
@@ -591,7 +830,8 @@ def main():
             p_xs = [pt['x'] for pt in scaled_pts]
             p_ys = [pt['y'] for pt in scaled_pts]
             
-            area_doc_val = float(p_data.get('area', area_m)) if p_data.get('area') else area_m
+            raw_area_doc = _to_finite_float(p_data.get('area'))
+            area_doc_val = raw_area_doc if (raw_area_doc is not None and raw_area_doc > 0) else area_m
 
             processed_parcels.append({
                 'nombre': p_name,
@@ -619,6 +859,19 @@ def main():
     if should_unify and len(processed_parcels) > 1:
         unify_name = clean_text(metadata.get('projectName') or 'PARCELA_UNIFICADA', 'PARCELA_UNIFICADA')
         processed_parcels = unify_parcels_exterior(processed_parcels, project_name=unify_name)
+
+    if render_mode == 'pure':
+        pure_resp = render_pure_dxf(
+            doc=doc,
+            msp=msp,
+            processed_parcels=processed_parcels,
+            payload=payload,
+            metadata=metadata,
+            output_path=output_path,
+            text_style=text_style,
+        )
+        print(json.dumps(pure_resp))
+        return
 
     if all_raw_xs and all_raw_ys:
         cx_raw = (min(all_raw_xs) + max(all_raw_xs)) / 2.0

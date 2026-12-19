@@ -1,7 +1,7 @@
 import Drawing from 'dxf-writer';
 import JSZip from 'jszip';
 import toast from 'react-hot-toast';
-import { Parcel } from './store';
+import { Parcel, useAppStore } from './store';
 import { DXF_SCALE_FACTOR, DXF_OFFSET_X, DXF_OFFSET_Y } from '@/lib/servicesConfig';
 import { unifyParcelsToSingleParcel } from './polygon-union';
 import type { ParcelContourData } from '@/src/components/map/contours/contourEngine';
@@ -36,6 +36,172 @@ function calculateGeometry(points: Point2D[]) {
 
 function drawCenteredText(d: Drawing, x: number, y: number, height: number, text: string, rotation = 0) {
   d.drawText(x, y, height, rotation, text, 'center');
+}
+
+function toFiniteCoord(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') return null;
+  const num = Number(value);
+  return Number.isFinite(num) ? num : null;
+}
+
+export interface NormalizedDxfPoint {
+  x: number;
+  y: number;
+  z?: number;
+  id: string;
+}
+
+export interface NormalizedDxfParcel {
+  nombre: string;
+  geometryType: 'cerrada' | 'abierta' | 'puntos';
+  area?: number;
+  points: NormalizedDxfPoint[];
+}
+
+export function extractDxfParcelPoint(pt: any, idx: number): NormalizedDxfPoint | null {
+  if (!pt || typeof pt !== 'object') return null;
+  const x =
+    toFiniteCoord(pt.result?.este) ??
+    toFiniteCoord(pt.result?.x) ??
+    toFiniteCoord(pt.result?.e) ??
+    toFiniteCoord(pt.este) ??
+    toFiniteCoord(pt.x) ??
+    toFiniteCoord(pt.e) ??
+    toFiniteCoord(pt.input?.este) ??
+    toFiniteCoord(pt.input?.x);
+  const y =
+    toFiniteCoord(pt.result?.norte) ??
+    toFiniteCoord(pt.result?.y) ??
+    toFiniteCoord(pt.result?.n) ??
+    toFiniteCoord(pt.norte) ??
+    toFiniteCoord(pt.y) ??
+    toFiniteCoord(pt.n) ??
+    toFiniteCoord(pt.input?.norte) ??
+    toFiniteCoord(pt.input?.y);
+
+  if (x === null || y === null) return null;
+
+  const z =
+    toFiniteCoord(pt.cota_regven) ??
+    toFiniteCoord(pt.z) ??
+    toFiniteCoord(pt.h) ??
+    toFiniteCoord(pt.alt) ??
+    toFiniteCoord(pt.result?.cota_regven) ??
+    toFiniteCoord(pt.result?.cota) ??
+    toFiniteCoord(pt.result?.h) ??
+    toFiniteCoord(pt.result?.alt) ??
+    toFiniteCoord(pt.result?.z) ??
+    toFiniteCoord(pt.input?.alt) ??
+    toFiniteCoord(pt.input?.cota);
+
+  const id = cleanText(pt.id, String(idx + 1)) || String(idx + 1);
+  return z !== null ? { x, y, z, id } : { x, y, id };
+}
+
+export function buildNormalizedDxfParcels(parcels: Parcel[]): NormalizedDxfParcel[] {
+  const normalized: NormalizedDxfParcel[] = [];
+  for (let pIdx = 0; pIdx < (parcels || []).length; pIdx++) {
+    const p = parcels[pIdx];
+    if (!p) continue;
+    const geomType: 'cerrada' | 'abierta' | 'puntos' = p.geometryType || 'cerrada';
+    const minReq = geomType === 'cerrada' ? 3 : geomType === 'abierta' ? 2 : 1;
+    let pts = (p.puntos || [])
+      .map((pt, idx) => extractDxfParcelPoint(pt, idx))
+      .filter((pt): pt is NormalizedDxfPoint => pt !== null);
+
+    if (geomType === 'cerrada' && pts.length >= 4) {
+      const first = pts[0];
+      const last = pts[pts.length - 1];
+      if (Math.hypot(last.x - first.x, last.y - first.y) < 1e-4) {
+        pts = pts.slice(0, -1);
+      }
+    }
+
+    if (pts.length < minReq) continue;
+
+    normalized.push({
+      nombre: cleanText(p.nombre, `PARCELA_${pIdx + 1}`) || `PARCELA_${pIdx + 1}`,
+      geometryType: geomType,
+      area: p.area,
+      points: pts,
+    });
+  }
+  return normalized;
+}
+
+function buildOfflinePurePolygonsDxf(normalizedParcels: NormalizedDxfParcel[]): string {
+  const d = new Drawing();
+  d.setUnits('Meters');
+  d.addLayer('POLIGONOS', Drawing.ACI.RED, 'CONTINUOUS');
+  d.addLayer('TEXTOS', Drawing.ACI.WHITE, 'CONTINUOUS');
+  d.addLayer('COTAS', Drawing.ACI.YELLOW, 'CONTINUOUS');
+  d.addLayer('PUNTOS', Drawing.ACI.GREEN, 'CONTINUOUS');
+
+  for (const parcel of normalizedParcels) {
+    const pts = parcel.points;
+    if (parcel.geometryType !== 'puntos' && pts.length >= 2) {
+      d.setActiveLayer('POLIGONOS');
+      const vertices = pts.map((p) => [p.x, p.y] as [number, number]);
+      d.drawPolyline(vertices, parcel.geometryType === 'cerrada', 0, 0);
+    }
+
+    const xs = pts.map((p) => p.x);
+    const ys = pts.map((p) => p.y);
+    const span = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys), 1);
+    const geometry = pts.length >= 3 ? calculateGeometry(pts) : { area: 0, perim: 0, signedArea: 0 };
+    const avgEdge = parcel.geometryType !== 'puntos' && geometry.perim > 0
+      ? geometry.perim / Math.max(pts.length, 1)
+      : span;
+    const ptH = Math.max(0.35, Math.min(avgEdge * 0.06, span * 0.035, 3.0));
+
+    pts.forEach((p) => {
+      d.setActiveLayer('PUNTOS');
+      d.drawPoint(p.x, p.y);
+      d.setActiveLayer('TEXTOS');
+      d.drawText(p.x + ptH * 0.4, p.y + ptH * 0.4, ptH, 0, p.id);
+      if (p.z !== undefined && Math.abs(p.z) > 1e-4) {
+        d.setActiveLayer('COTAS');
+        d.drawText(p.x + ptH * 0.4, p.y - ptH * 0.9, ptH * 0.8, 0, `Z: ${p.z.toFixed(2)}`);
+      }
+    });
+
+    if (parcel.geometryType === 'cerrada' && pts.length >= 3) {
+      const areaS = geometry.signedArea;
+      let cx = 0;
+      let cy = 0;
+      if (Math.abs(areaS) < 1e-5) {
+        pts.forEach((p) => { cx += p.x; cy += p.y; });
+        cx /= pts.length;
+        cy /= pts.length;
+      } else {
+        const s6 = 6 * areaS;
+        for (let i = 0; i < pts.length; i++) {
+          const p1 = pts[i];
+          const p2 = pts[(i + 1) % pts.length];
+          const f = p1.x * p2.y - p2.x * p1.y;
+          cx += (p1.x + p2.x) * f;
+          cy += (p1.y + p2.y) * f;
+        }
+        cx /= s6;
+        cy /= s6;
+      }
+      const lblH = Math.max(0.45, Math.min(span * 0.04, 4.5));
+      const areaM2 = Math.abs(areaS);
+      const areaHa = areaM2 / 10000;
+      d.setActiveLayer('TEXTOS');
+      drawCenteredText(d, cx, cy + lblH * 1.3, lblH, parcel.nombre);
+      drawCenteredText(
+        d,
+        cx,
+        cy,
+        lblH * 0.85,
+        areaM2 >= 10000 ? `SUP: ${areaHa.toFixed(4)} ha (${areaM2.toFixed(2)} m2)` : `SUP: ${areaM2.toFixed(2)} m2`,
+      );
+      drawCenteredText(d, cx, cy - lblH * 1.3, lblH * 0.8, `PER: ${geometry.perim.toFixed(2)} m`);
+    }
+  }
+
+  return d.toDxfString();
 }
 
 async function downloadViaBlob(url: string, filename: string): Promise<boolean> {
@@ -365,8 +531,92 @@ export async function exportMultiParcelDXF(
 export async function exportProjectPolygonsToDXF(
   projectName = 'PROYECTO_POLIGONOS',
   parcels: Parcel[]
-) {
-  return exportIntegratedMultiParcelDXF(projectName, parcels);
+): Promise<{ success: boolean; url?: string; count?: number }> {
+  if (!parcels || parcels.length === 0) {
+    toast.error('No hay polígonos o parcelas para exportar.');
+    return { success: false };
+  }
+
+  const payloadParcels = buildNormalizedDxfParcels(parcels);
+  if (payloadParcels.length === 0) {
+    toast.error('Ninguna parcela seleccionada tiene coordenadas válidas suficientes para graficar.');
+    return { success: false };
+  }
+
+  const sanitizedProjectName = cleanText(projectName, 'PROYECTO_POLIGONOS') || 'PROYECTO_POLIGONOS';
+  const fileStem = sanitizedProjectName.replace(/\s+/g, '_');
+  const allPoints = payloadParcels.flatMap((p) => p.points);
+
+  try {
+    const res = await fetch('/api/cad-layout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({
+        points: allPoints,
+        parcels: payloadParcels,
+        dxfScaleFactor: DXF_SCALE_FACTOR,
+        dxfOffsetX: DXF_OFFSET_X,
+        dxfOffsetY: DXF_OFFSET_Y,
+        geometryType: payloadParcels[0].geometryType,
+        renderMode: 'pure',
+        metadata: {
+          includeLocationLayout: false,
+          projectName: encodeURIComponent(sanitizedProjectName),
+        },
+      }),
+      signal: AbortSignal.timeout(180000),
+    });
+
+    if (res.status === 401 || res.status === 403 || res.status === 400 || res.status === 429) {
+      const errData = await res.json().catch(() => ({}));
+      toast.error(errData?.error || errData?.message || `No se pudo exportar el DXF puro (${res.status}).`);
+      return { success: false };
+    }
+
+    if (res.ok) {
+      const data = await res.json();
+      const downloadUrl = data.dxfUrl || data.download_url || data.file || data.fileUrl;
+      if (data.status === 'success' && downloadUrl) {
+        const downloaded = await downloadViaBlob(downloadUrl, `${fileStem}_poligonos.dxf`);
+        if (!downloaded) {
+          toast.error('No se pudo descargar el archivo DXF puro desde el servidor.');
+          return { success: false };
+        }
+        toast.success(`DXF puro generado (${payloadParcels.length} entidad(es) en modelo 1:1).`);
+        return { success: true, url: downloadUrl, count: payloadParcels.length };
+      }
+    }
+
+    if (res.status >= 500) {
+      const errData = await res.json().catch(() => ({}));
+      toast.error(errData?.error || errData?.message || `Error interno al generar DXF puro (${res.status}).`);
+      return { success: false };
+    }
+  } catch (err: any) {
+    console.warn('[DXF Puro] Servidor CAD no disponible, evaluando respaldo local:', err?.message || err);
+  }
+
+  // Respaldo local sin conexión únicamente cuando no existe API local (ej. APK Capacitor offline) y el usuario no está restringido
+  const currentRole = useAppStore.getState().user?.rol;
+  if (currentRole === 'demo' || currentRole === 'viewer') {
+    toast.error('Tu perfil requiere conexión activa al servidor para generar DXF.');
+    return { success: false };
+  }
+
+  const dxfString = buildOfflinePurePolygonsDxf(payloadParcels);
+  const blob = new Blob([dxfString], { type: 'application/dxf' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `${fileStem}_poligonos.dxf`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+
+  toast.success(`DXF puro exportado localmente (${payloadParcels.length} entidad(es)).`);
+  return { success: true, count: payloadParcels.length };
 }
 
 export interface Dxf2Template {
@@ -639,30 +889,16 @@ export async function exportIntegratedMultiParcelDXF(
     return;
   }
 
-  const validParcels = parcels.filter(
-    (p) => p.puntos && p.puntos.length >= (p.geometryType === 'cerrada' ? 3 : 2)
-  );
+  const payloadParcels = buildNormalizedDxfParcels(parcels);
 
-  if (validParcels.length === 0) {
-    alert('Ninguna de las parcelas seleccionadas tiene vértices suficientes para exportar.');
+  if (payloadParcels.length === 0) {
+    toast.error('Ninguna de las parcelas seleccionadas tiene vértices válidos suficientes para exportar.');
     return;
   }
 
   const sanitizedProjectName = cleanText(projectName, 'PROYECTO_INTEGRADO') || 'PROYECTO_INTEGRADO';
   const projectEncoded = encodeURIComponent(sanitizedProjectName);
-  const firstParcel = validParcels[0] as any;
-
-  const payloadParcels = validParcels.map((p, pIdx) => ({
-    nombre: cleanText(p.nombre, `PARCELA_${pIdx + 1}`),
-    geometryType: p.geometryType || 'cerrada',
-    area: p.area,
-    points: (p.puntos || []).map((pt: any, idx: number) => ({
-      x: Number(pt.x ?? pt.result?.este ?? pt.result?.x ?? pt.input?.x ?? 0),
-      y: Number(pt.y ?? pt.result?.norte ?? pt.result?.y ?? pt.input?.y ?? 0),
-      id: cleanText(pt.id, String(idx + 1)) || String(idx + 1),
-      ...pt,
-    })),
-  }));
+  const firstParcel = (parcels.find((p) => (p.puntos?.length || 0) > 0) || parcels[0]) as any;
 
   try {
     const allPoints = payloadParcels.flatMap((p) => p.points);
@@ -702,29 +938,30 @@ export async function exportIntegratedMultiParcelDXF(
           zona: firstParcel.zona || '',
           seccion: firstParcel.seccion || '',
           cedulaCat: firstParcel.cedulaCat || '',
-          observaciones: firstParcel.observaciones || `PLANO INTEGRADO CATASTRAL MULTI-PARCELA (${validParcels.length} PARCELAS SELECCIONADAS).`,
+          observaciones: firstParcel.observaciones || `PLANO INTEGRADO CATASTRAL MULTI-PARCELA (${payloadParcels.length} PARCELAS SELECCIONADAS).`,
         },
       }),
       signal: AbortSignal.timeout(180000),
     });
 
     if (!res.ok) {
-      alert(`Error al generar el plano DXF integrado (Status: ${res.status}).`);
+      const errData = await res.json().catch(() => ({}));
+      toast.error(errData?.error || errData?.message || `Error al generar el plano DXF integrado (Status: ${res.status}).`);
       return;
     }
 
     const data = await res.json();
     const downloadUrl = data.dxfUrl || data.download_url || data.file || data.fileUrl;
     if (data.status !== 'success' || !downloadUrl) {
-      alert('Error en la respuesta del servidor al generar el DXF integrado.');
+      toast.error(data?.error || data?.message || 'Error en la respuesta del servidor al generar el DXF integrado.');
       return;
     }
 
     // 1. Descargar DXF directo vía Blob seguro
     await downloadViaBlob(downloadUrl, `${(projectName || 'PROYECTO_INTEGRADO').replace(/\s+/g, '_')}.dxf`);
-  } catch (err) {
+  } catch (err: any) {
     console.error('Error al exportar DXF integrado:', err);
-    alert('Ocurrió un error inesperado al procesar la exportación del DXF integrado.');
+    toast.error(`Error inesperado al procesar el DXF integrado: ${err?.message || 'conexión fallida'}`);
   }
 }
 

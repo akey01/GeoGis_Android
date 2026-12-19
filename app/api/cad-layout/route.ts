@@ -11,8 +11,9 @@ export { cleanupOutputsDirAsync };
 
 const CACHE_TTL_DXF = 86_400;
 const isRenderCloud = Boolean(process.env.RENDER || process.env.NODE_ENV === 'production');
-const MAX_POINTS = isRenderCloud ? 500 : 5000;
-const MAX_JSON_BYTES = isRenderCloud ? 8 * 1024 * 1024 : 20 * 1024 * 1024;
+const MAX_POINTS_LAYOUT = isRenderCloud ? 2500 : 10000;
+const MAX_POINTS_PURE = isRenderCloud ? 15000 : 25000;
+const MAX_JSON_BYTES = isRenderCloud ? 12 * 1024 * 1024 : 25 * 1024 * 1024;
 
 function dxfCacheKey(body: any, role: string, shouldWatermark: boolean): string {
   const stable = JSON.stringify({ ...body, __role: role, __wm: shouldWatermark }, (_k, v) =>
@@ -20,7 +21,11 @@ function dxfCacheKey(body: any, role: string, shouldWatermark: boolean): string 
       ? Object.keys(v).sort().reduce((a, k) => { (a as any)[k] = (v as any)[k]; return a; }, {} as any)
       : v
   );
-  return `dxf_v8:${createHash('sha256').update(stable).digest('hex')}`;
+  return `dxf_v9:${createHash('sha256').update(stable).digest('hex')}`;
+}
+
+function getMinPtsForGeometry(geometryType?: string): number {
+  return geometryType === 'puntos' ? 1 : geometryType === 'abierta' ? 2 : 3;
 }
 
 function validateCadPayload(body: any, maxPointsAllowed: number | null) {
@@ -30,11 +35,23 @@ function validateCadPayload(body: any, maxPointsAllowed: number | null) {
   if (!Array.isArray(body.points)) {
     return 'points debe ser un array';
   }
-  const minPts = body.geometryType === 'puntos' ? 1 : body.geometryType === 'abierta' ? 2 : 3;
-  if (body.points.length < minPts) {
-    return `La parcela debe tener al menos ${minPts} punto(s) para geometría ${body.geometryType || 'cerrada'}`;
+  const hasMultiParcels = Array.isArray(body.parcels) && body.parcels.length > 0;
+  if (hasMultiParcels) {
+    const anyValidParcel = body.parcels.some((p: any) => {
+      const pts = p?.points || p?.puntos || [];
+      return Array.isArray(pts) && pts.length >= getMinPtsForGeometry(p?.geometryType);
+    });
+    if (!anyValidParcel) {
+      return 'Ninguna parcela tiene puntos suficientes para la geometría seleccionada.';
+    }
+  } else {
+    const minPts = getMinPtsForGeometry(body.geometryType);
+    if (body.points.length < minPts) {
+      return `La parcela debe tener al menos ${minPts} punto(s) para geometría ${body.geometryType || 'cerrada'}`;
+    }
   }
-  const limit = maxPointsAllowed !== null ? Math.min(MAX_POINTS, maxPointsAllowed) : MAX_POINTS;
+  const modeMaxPoints = body.renderMode === 'pure' ? MAX_POINTS_PURE : MAX_POINTS_LAYOUT;
+  const limit = maxPointsAllowed !== null ? Math.min(modeMaxPoints, maxPointsAllowed) : modeMaxPoints;
   if (body.points.length > limit) {
     return `Su perfil permite un máximo de ${limit} vértices por cálculo/exportación (recibidos: ${body.points.length})`;
   }
@@ -126,8 +143,14 @@ export async function POST(request: Request) {
     }
     cleanupOutputsDirAsync(outputsDir);
 
-    const projectName = body.metadata?.projectName || body.metadata?.nombreProyecto || '';
-    const sanitizedProjectName = projectName.replace(/[^a-z0-9]/gi, '_').toLowerCase();
+    const rawProjectName = String(body.metadata?.projectName || body.metadata?.nombreProyecto || '');
+    let decodedProjectName = rawProjectName;
+    try {
+      decodedProjectName = decodeURIComponent(rawProjectName);
+    } catch {
+      decodedProjectName = rawProjectName;
+    }
+    const sanitizedProjectName = decodedProjectName.replace(/[^a-z0-9]+/gi, '_').replace(/^_+|_+$/g, '').toLowerCase();
     const filename = sanitizedProjectName
       ? `${sanitizedProjectName}_${shouldWatermark ? 'demo_' : ''}${Date.now()}.dxf`
       : `plano_${shouldWatermark ? 'demo_' : ''}${Date.now()}.dxf`;

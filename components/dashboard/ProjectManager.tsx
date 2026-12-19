@@ -22,7 +22,8 @@ import ParcelSummaryModal from './ParcelSummaryModal';
 import { Table } from 'lucide-react';
 
 export default function ProjectManager() {
-  const { projectMeta, savedParcels, results, importProject, setProjectMeta, user, currentProjectId, setCurrentProjectId, clearProjectWorkspace } = useAppStore();
+  const { projectMeta, savedParcels, results, activeParcelId, geometryType, importProject, setProjectMeta, user, currentProjectId, setCurrentProjectId, clearProjectWorkspace } = useAppStore();
+  const minActivePoints = geometryType === 'cerrada' ? 3 : geometryType === 'abierta' ? 2 : 1;
   const [projects, setProjects] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -170,22 +171,34 @@ export default function ProjectManager() {
   const handleExportPolygonsDXF = async () => {
     setExportingPolygons(true);
     try {
-      const { geometryType } = useAppStore.getState();
-      const validResults = results.filter(r => r.ok && r.result?.este != null && r.result?.norte != null);
-      const minPoints = geometryType === 'cerrada' ? 3 : geometryType === 'abierta' ? 2 : 1;
-      const activeParcel = validResults.length >= minPoints ? {
+      const validResults = results.filter((r: any) => {
+        if (r?.ok === false) return false;
+        const e = r?.result?.este ?? r?.este ?? r?.x ?? r?.input?.este;
+        const n = r?.result?.norte ?? r?.norte ?? r?.y ?? r?.input?.norte;
+        return Number.isFinite(Number(e)) && Number.isFinite(Number(n));
+      });
+      const activeParcel = validResults.length >= minActivePoints ? {
         id: 'active-canvas',
         nombre: projectName || 'Lienzo',
         fecha: new Date().toLocaleDateString('es-VE'),
         puntos: validResults,
         geometryType: geometryType
       } : null;
-  
-      const allParcels = [...savedParcels];
+
+      let allParcels = [...savedParcels];
       if (activeParcel) {
-        allParcels.push(activeParcel);
+        const existingIdx = activeParcelId ? allParcels.findIndex((p) => p.id === activeParcelId) : -1;
+        if (existingIdx >= 0) {
+          allParcels[existingIdx] = {
+            ...allParcels[existingIdx],
+            puntos: validResults,
+            geometryType,
+          };
+        } else {
+          allParcels.push(activeParcel);
+        }
       }
-  
+
       await exportProjectPolygonsToDXF(projectName || 'PROYECTO_POLIGONOS', allParcels);
     } catch (error) {
       console.error('Error exporting polygons:', error);
@@ -303,7 +316,7 @@ export default function ProjectManager() {
 
            <button 
              onClick={handleExportPolygonsDXF}
-             disabled={exportingPolygons || (savedParcels.length === 0 && results.length < 3)}
+             disabled={exportingPolygons || (savedParcels.length === 0 && results.length < minActivePoints)}
              className="w-full flex items-center justify-center gap-2 py-2 rounded-lg text-[9px] font-bold uppercase tracking-widest transition-all bg-emerald-500/10 hover:bg-emerald-500/25 text-emerald-400 border border-emerald-500/30 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
            >
              <Folder className={cn("w-3.5 h-3.5 text-emerald-400", exportingPolygons && "animate-spin")} />
