@@ -361,6 +361,58 @@ export function computeGnssFieldStats(
   };
 }
 
+/**
+ * Motion- and age-aware sample gating to prevent moving-average trailing lag
+ * when an operator walks to a geodetic monument and stops.
+ */
+export function selectMotionAwareSamples(
+  rawFix: Pick<LiveGnssFix, 'timestamp' | 'accuracy' | 'esteRegven' | 'norteRegven' | 'speed'>,
+  samples: GnssEpochSample[],
+  mode: GnssFilterMode,
+): GnssEpochSample[] {
+  if (!samples || samples.length === 0 || mode === 'raw') return [];
+
+  const refTs = Number.isFinite(rawFix.timestamp) ? rawFix.timestamp : Date.now();
+  const refAcc = Math.max(0.5, Number.isFinite(rawFix.accuracy) ? rawFix.accuracy : 3.5);
+  const speed = typeof rawFix.speed === 'number' && Number.isFinite(rawFix.speed) ? rawFix.speed : 0;
+
+  if (mode === 'static_hd') {
+    const maxAgeMs = 30000;
+    const maxDistM = Math.max(6.0, refAcc * 2.0);
+    const gated = samples
+      .slice(-20)
+      .filter((s) => {
+        const ageOk = refTs - s.timestamp <= maxAgeMs && s.timestamp <= refTs + 5000;
+        const dist = Math.hypot(s.esteRegven - rawFix.esteRegven, s.norteRegven - rawFix.norteRegven);
+        return ageOk && dist <= maxDistM;
+      });
+    return gated.length > 0 ? gated.slice(-15) : [samples[samples.length - 1]];
+  }
+
+  // 'dynamic' mode: tight age & contiguous spatial cluster gating
+  const isMoving = speed >= 1.0;
+  const maxAgeMs = isMoving ? 2500 : 8000;
+  const maxWindow = isMoving ? 2 : 6;
+  const maxJumpM = Math.max(2.5, Math.min(8.0, refAcc * 0.85));
+
+  const cluster: GnssEpochSample[] = [];
+  for (let i = samples.length - 1; i >= 0 && cluster.length < maxWindow; i--) {
+    const s = samples[i];
+    if (refTs - s.timestamp > maxAgeMs || s.timestamp > refTs + 5000) {
+      break;
+    }
+    const dist = Math.hypot(s.esteRegven - rawFix.esteRegven, s.norteRegven - rawFix.norteRegven);
+    if (dist > maxJumpM) {
+      // Stop at the first older sample outside the current stationary cluster
+      break;
+    }
+    cluster.push(s);
+  }
+
+  cluster.reverse();
+  return cluster.length > 0 ? cluster : [samples[samples.length - 1]];
+}
+
 export function applyGnssFilterAndCorrection(
   rawFix: LiveGnssFix,
   samples: GnssEpochSample[],
@@ -379,7 +431,8 @@ export function applyGnssFilterAndCorrection(
   let norteRegven = rawFix.norteRegven;
 
   if (config.filterMode === 'static_hd' && samples.length > 0) {
-    const windowSamples = filterOutliers3Sigma(samples.slice(-15));
+    const gatedSamples = selectMotionAwareSamples(rawFix, samples, 'static_hd');
+    const windowSamples = filterOutliers3Sigma(gatedSamples);
     let sumW = 0;
     let sumE = 0;
     let sumN = 0;
@@ -409,9 +462,7 @@ export function applyGnssFilterAndCorrection(
       accuracy = round2(minAcc / Math.sqrt(windowSamples.length));
     }
   } else if (config.filterMode === 'dynamic' && samples.length > 0) {
-    const latestSpeed = rawFix.speed ?? samples[samples.length - 1]?.speed ?? 0;
-    const windowSize = typeof latestSpeed === 'number' && latestSpeed >= 1.2 ? 3 : 6;
-    const recent = samples.slice(-windowSize);
+    const recent = selectMotionAwareSamples(rawFix, samples, 'dynamic');
     let sumW = 0;
     let sumE = 0;
     let sumN = 0;

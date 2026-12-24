@@ -38,7 +38,7 @@ import {
   type GnssCorrectionConfig,
   type GnssEpochSample,
 } from '@/lib/mobileGnssCorrection';
-import { useNativeGnssStatus } from '@/lib/mobileNativeGnss';
+import { useNativeGnssLocation, useNativeGnssStatus } from '@/lib/mobileNativeGnss';
 import {
   checkBackendHealth,
   mobileApiFetch,
@@ -130,6 +130,8 @@ export default function GeoGis6MobileShell() {
   const [cloudSyncing, setCloudSyncing] = useState<boolean>(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const nativeGnss = useNativeGnssStatus(true);
+  const nativeLocation = useNativeGnssLocation(true);
+  const lastNativeLocTsRef = useRef<number>(0);
 
   const [backendHealth, setBackendHealth] = useState<BackendHealthStatus>({
     navigatorOnline: typeof navigator === 'undefined' ? true : navigator.onLine !== false,
@@ -497,66 +499,113 @@ export default function GeoGis6MobileShell() {
     };
   }, [notify, refreshHealth, syncPendingAndRefresh]);
 
-  // Hardware GNSS real-time watcher
+  // Clear GNSS sample buffer when active UTM zone (huso) changes to avoid cross-zone mixing
+  const prevHusoRef = useRef<number>(activeParcel?.huso || 19);
+  useEffect(() => {
+    const curHuso = activeParcel?.huso || 19;
+    if (prevHusoRef.current !== curHuso) {
+      prevHusoRef.current = curHuso;
+      setGnssSamples([]);
+      setRejectedEpochs(0);
+    }
+  }, [activeParcel?.huso]);
+
+  // Shared ingestion helper used by both native Android GPS_PROVIDER and WebView fallback
+  const ingestLiveLocation = useCallback(
+    (input: {
+      lat: number;
+      lng: number;
+      alt: number;
+      accuracy: number;
+      altitudeAccuracy: number | null;
+      speed: number | null;
+      heading: number | null;
+      timestamp: number;
+    }) => {
+      const acc = input.accuracy > 0 && Number.isFinite(input.accuracy) ? input.accuracy : 3.5;
+      const limit = gnssCorrectionRef.current.maxAccuracyM;
+      if (limit !== null && acc > limit) {
+        setRejectedEpochs((n) => n + 1);
+        return;
+      }
+
+      const activeHuso = activeParcel?.huso || 19;
+      const utm = geoToUtmGrs80(input.lat, input.lng, activeHuso);
+      const nextSample: GnssEpochSample = {
+        lat: input.lat,
+        lng: input.lng,
+        alt: input.alt,
+        accuracy: acc,
+        altitudeAccuracy: input.altitudeAccuracy,
+        esteRegven: utm.este,
+        norteRegven: utm.norte,
+        speed: input.speed,
+        heading: input.heading,
+        timestamp: input.timestamp,
+      };
+
+      setGnssSamples((prev) => [...prev.slice(-59), nextSample]);
+      setRawGnssFix({
+        lat: nextSample.lat,
+        lng: nextSample.lng,
+        alt: nextSample.alt,
+        accuracy: nextSample.accuracy,
+        esteRegven: nextSample.esteRegven,
+        norteRegven: nextSample.norteRegven,
+        isLiveHardware: true,
+        timestamp: input.timestamp,
+        heading: input.heading,
+        speed: input.speed,
+        altitudeAccuracy: input.altitudeAccuracy,
+      });
+    },
+    [activeParcel?.huso],
+  );
+
+  // Primary source: Direct Android native LocationManager GPS_PROVIDER fixes
+  useEffect(() => {
+    if (!nativeLocation || !nativeLocation.available) return;
+    lastNativeLocTsRef.current = Date.now();
+    ingestLiveLocation({
+      lat: nativeLocation.lat,
+      lng: nativeLocation.lng,
+      alt: nativeLocation.alt,
+      accuracy: nativeLocation.accuracy,
+      altitudeAccuracy: nativeLocation.verticalAccuracy,
+      speed: nativeLocation.speed,
+      heading: nativeLocation.bearing,
+      timestamp: nativeLocation.timestamp || Date.now(),
+    });
+  }, [ingestLiveLocation, nativeLocation]);
+
+  // Fallback source: Hardware GNSS WebView watcher (maximumAge: 0; skipped when native GPS is active)
   useEffect(() => {
     if (typeof navigator === 'undefined' || !navigator.geolocation) return;
-    const activeHuso = activeParcel?.huso || 19;
     const watchId = navigator.geolocation.watchPosition(
       (pos) => {
+        if (Date.now() - lastNativeLocTsRef.current < 4000) return;
         const c = pos.coords;
-        const acc = c.accuracy || 3.5;
-        const limit = gnssCorrectionRef.current.maxAccuracyM;
-        if (limit !== null && acc > limit) {
-          setRejectedEpochs((n) => n + 1);
-          return;
-        }
-
-        const utm = geoToUtmGrs80(c.latitude, c.longitude, activeHuso);
-        const headingVal =
-          typeof c.heading === 'number' && Number.isFinite(c.heading) ? c.heading : null;
-        const speedVal =
-          typeof c.speed === 'number' && Number.isFinite(c.speed) ? c.speed : null;
-        const altAccVal =
-          typeof c.altitudeAccuracy === 'number' && Number.isFinite(c.altitudeAccuracy)
-            ? c.altitudeAccuracy
-            : null;
-        const ts = pos.timestamp || Date.now();
-
-        const nextSample: GnssEpochSample = {
+        ingestLiveLocation({
           lat: c.latitude,
           lng: c.longitude,
           alt: c.altitude ?? 0,
-          accuracy: acc,
-          altitudeAccuracy: altAccVal,
-          esteRegven: utm.este,
-          norteRegven: utm.norte,
-          speed: speedVal,
-          heading: headingVal,
-          timestamp: ts,
-        };
-
-        setGnssSamples((prev) => [...prev.slice(-59), nextSample]);
-        setRawGnssFix({
-          lat: nextSample.lat,
-          lng: nextSample.lng,
-          alt: nextSample.alt,
-          accuracy: nextSample.accuracy,
-          esteRegven: nextSample.esteRegven,
-          norteRegven: nextSample.norteRegven,
-          isLiveHardware: true,
-          timestamp: ts,
-          heading: headingVal,
-          speed: speedVal,
-          altitudeAccuracy: altAccVal,
+          accuracy: c.accuracy || 3.5,
+          altitudeAccuracy:
+            typeof c.altitudeAccuracy === 'number' && Number.isFinite(c.altitudeAccuracy)
+              ? c.altitudeAccuracy
+              : null,
+          speed: typeof c.speed === 'number' && Number.isFinite(c.speed) ? c.speed : null,
+          heading: typeof c.heading === 'number' && Number.isFinite(c.heading) ? c.heading : null,
+          timestamp: pos.timestamp || Date.now(),
         });
       },
       () => {
         // Sin señal GNSS en interiores
       },
-      { enableHighAccuracy: true, maximumAge: 1500, timeout: 15000 },
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 },
     );
     return () => navigator.geolocation.clearWatch(watchId);
-  }, [activeParcel?.huso, gnssWatchGen]);
+  }, [gnssWatchGen, ingestLiveLocation]);
 
   // OTA Update checker (in-app bundle + APK fallback)
   const checkOtaUpdates = useCallback(
@@ -1440,6 +1489,12 @@ export default function GeoGis6MobileShell() {
             selectedVertexId={selectedVertexId}
             crsMode={crsMode}
             gnssFix={correctedGnssFix}
+            rawGnssFix={rawGnssFix}
+            antennaHeightM={gnssCorrection.antennaHeightM}
+            hasCalibratedZ={
+              Math.abs(gnssCorrection.geoidUndulationM) > 0.01 ||
+              Math.abs(gnssCorrection.shiftCotaM) > 0.01
+            }
             shiftEste={gnssCorrection.enabled ? gnssCorrection.shiftEsteM : 0}
             shiftNorte={gnssCorrection.enabled ? gnssCorrection.shiftNorteM : 0}
             shiftAppliedInFix={true}

@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowDown,
   ArrowDownToLine,
   ArrowLeft,
   ArrowRight,
@@ -15,6 +16,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Compass,
+  Crosshair,
   ListOrdered,
   MapPin,
   PlusCircle,
@@ -37,9 +39,15 @@ import {
   formatFieldDistance,
   getDirectionGuidance,
   normalizeAngle360,
+  projectEnuTargetToArScreen,
   useDeviceCompass,
+  type ArScreenProjection,
   type GnssSampleInput,
 } from '@/lib/mobileCompass';
+import {
+  computeOnePointCalibration,
+  type GnssEpochSample,
+} from '@/lib/mobileGnssCorrection';
 import StakeoutRadar, { type RadarOrientationMode } from './StakeoutRadar';
 
 interface PointLocateScreenProps {
@@ -48,6 +56,9 @@ interface PointLocateScreenProps {
   selectedVertexId: string;
   crsMode: CrsMode;
   gnssFix: LiveGnssFix;
+  rawGnssFix?: LiveGnssFix;
+  antennaHeightM?: number;
+  hasCalibratedZ?: boolean;
   shiftEste: number;
   shiftNorte: number;
   shiftAppliedInFix?: boolean;
@@ -61,6 +72,60 @@ interface PointLocateScreenProps {
 }
 
 const TARGET_AVG_SAMPLES = 5;
+const TARGET_CALIB_SAMPLES = 5;
+const AR_TUNING_STORAGE_KEY = 'geogis6_ar_tuning_v1';
+
+interface ArTuningConfig {
+  compassTrimDeg: number;
+  cameraHeightM: number;
+  hfovDeg: number;
+}
+
+const DEFAULT_AR_TUNING: ArTuningConfig = {
+  compassTrimDeg: 0,
+  cameraHeightM: 1.45,
+  hfovDeg: 52,
+};
+
+function loadArTuning(): ArTuningConfig {
+  if (typeof window === 'undefined') return { ...DEFAULT_AR_TUNING };
+  try {
+    const raw = window.localStorage.getItem(AR_TUNING_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_AR_TUNING };
+    const parsed = JSON.parse(raw);
+    return {
+      compassTrimDeg:
+        typeof parsed?.compassTrimDeg === 'number' && Number.isFinite(parsed.compassTrimDeg)
+          ? Math.max(-45, Math.min(45, parsed.compassTrimDeg))
+          : DEFAULT_AR_TUNING.compassTrimDeg,
+      cameraHeightM:
+        typeof parsed?.cameraHeightM === 'number' &&
+        Number.isFinite(parsed.cameraHeightM) &&
+        parsed.cameraHeightM >= 0.5 &&
+        parsed.cameraHeightM <= 3.0
+          ? parsed.cameraHeightM
+          : DEFAULT_AR_TUNING.cameraHeightM,
+      hfovDeg:
+        typeof parsed?.hfovDeg === 'number' &&
+        Number.isFinite(parsed.hfovDeg) &&
+        parsed.hfovDeg >= 30 &&
+        parsed.hfovDeg <= 90
+          ? parsed.hfovDeg
+          : DEFAULT_AR_TUNING.hfovDeg,
+    };
+  } catch {
+    return { ...DEFAULT_AR_TUNING };
+  }
+}
+
+function saveArTuning(cfg: ArTuningConfig): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(AR_TUNING_STORAGE_KEY, JSON.stringify(cfg));
+  } catch {
+    // ignore
+  }
+}
 
 function getStakedStorageKey(parcelId: string): string {
   return `geogis6_staked_vertices_v1_${parcelId}`;
@@ -72,6 +137,9 @@ export default function PointLocateScreen({
   selectedVertexId,
   crsMode,
   gnssFix,
+  rawGnssFix,
+  antennaHeightM = 0,
+  hasCalibratedZ = false,
   shiftEste,
   shiftNorte,
   shiftAppliedInFix = false,
@@ -87,6 +155,9 @@ export default function PointLocateScreen({
   // Radar inicia por defecto en Norte Arriba
   const [orientationMode, setOrientationMode] = useState<RadarOrientationMode>('north_up');
   const [showShiftModal, setShowShiftModal] = useState(false);
+  const [showArTuning, setShowArTuning] = useState(false);
+  const [arTuning, setArTuning] = useState<ArTuningConfig>(DEFAULT_AR_TUNING);
+  const [arAspectRatio, setArAspectRatio] = useState<number>(0.78);
   const [showPointsPicker, setShowPointsPicker] = useState(false);
   const [showParcelPicker, setShowParcelPicker] = useState(false);
   const [parcelQuery, setParcelQuery] = useState('');
@@ -102,10 +173,54 @@ export default function PointLocateScreen({
   const [isAveraging, setIsAveraging] = useState(false);
   const [avgSamples, setAvgSamples] = useState<GnssSampleInput[]>([]);
   const lastSampleTsRef = useRef<number>(0);
+
+  // Estado para calibración rápida en 1 toque sobre punto geodésico
+  const [isQuickCalibrating, setIsQuickCalibrating] = useState(false);
+  const [calibSamples, setCalibSamples] = useState<GnssEpochSample[]>([]);
+  const lastCalibTsRef = useRef<number>(0);
+
   const prevDistRef = useRef<number | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const arContainerRef = useRef<HTMLDivElement | null>(null);
 
-  const compass = useDeviceCompass(gnssFix);
+  const compass = useDeviceCompass(gnssFix, {
+    mode: viewMode,
+    huso: parcel?.huso ?? 19,
+    userTrimDeg: arTuning.compassTrimDeg,
+  });
+
+  // Cargar ajustes AR persistentes
+  useEffect(() => {
+    setArTuning(loadArTuning());
+  }, []);
+
+  const updateArTuning = (next: ArTuningConfig) => {
+    setArTuning(next);
+    saveArTuning(next);
+  };
+
+  // Medir aspectRatio real del contenedor AR para proyección pinhole isotrópica
+  useEffect(() => {
+    if (viewMode !== 'ar') return;
+    const el = arContainerRef.current;
+    if (!el) return;
+
+    const updateSize = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 20 && rect.height > 20) {
+        setArAspectRatio(rect.width / rect.height);
+      }
+    };
+    updateSize();
+
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(updateSize);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    window.addEventListener('resize', updateSize);
+    return () => window.removeEventListener('resize', updateSize);
+  }, [viewMode]);
 
   // Ticker de 1 segundo para calcular la edad real de la última lectura GPS
   useEffect(() => {
@@ -242,6 +357,95 @@ export default function PointLocateScreen({
       `¡${target.id} actualizado con ${averaged.sampleCount} lecturas (±${averaged.accuracy.toFixed(2)}m)!`,
     );
   }, [avgSamples, isAveraging, onCaptureCurrentVertex, onNotify, parcel, stakedIds, target]);
+
+  // Calibración rápida en 1 toque sobre el punto geodésico actual (usa rawGnssFix sin shift)
+  const calibSourceFix = rawGnssFix ?? gnssFix;
+  useEffect(() => {
+    if (!isQuickCalibrating || !calibSourceFix.isLiveHardware) return;
+    if (calibSourceFix.timestamp === lastCalibTsRef.current) return;
+    lastCalibTsRef.current = calibSourceFix.timestamp;
+
+    setCalibSamples((prev) =>
+      [
+        ...prev,
+        {
+          lat: calibSourceFix.lat,
+          lng: calibSourceFix.lng,
+          alt: calibSourceFix.alt,
+          accuracy: calibSourceFix.accuracy || 3.5,
+          altitudeAccuracy: calibSourceFix.altitudeAccuracy ?? null,
+          esteRegven: calibSourceFix.esteRegven,
+          norteRegven: calibSourceFix.norteRegven,
+          speed: calibSourceFix.speed ?? null,
+          heading: calibSourceFix.heading ?? null,
+          timestamp: calibSourceFix.timestamp,
+        },
+      ].slice(0, TARGET_CALIB_SAMPLES),
+    );
+  }, [
+    calibSourceFix.accuracy,
+    calibSourceFix.alt,
+    calibSourceFix.altitudeAccuracy,
+    calibSourceFix.esteRegven,
+    calibSourceFix.heading,
+    calibSourceFix.isLiveHardware,
+    calibSourceFix.lat,
+    calibSourceFix.lng,
+    calibSourceFix.norteRegven,
+    calibSourceFix.speed,
+    calibSourceFix.timestamp,
+    isQuickCalibrating,
+  ]);
+
+  useEffect(() => {
+    if (!isQuickCalibrating || calibSamples.length < TARGET_CALIB_SAMPLES || !target) return;
+    try {
+      const cal = computeOnePointCalibration(
+        calibSamples,
+        target.esteRegven,
+        target.norteRegven,
+        null,
+        antennaHeightM,
+        0,
+      );
+      onApplyShift(cal.shiftEsteM, cal.shiftNorteM);
+      setDraftShiftE(cal.shiftEsteM.toFixed(3));
+      setDraftShiftN(cal.shiftNorteM.toFixed(3));
+      setShowShiftModal(false);
+      onNotify(
+        `Calibrado en ${target.id} (${cal.sampleCount} ep., RMS ${cal.residualRmsM.toFixed(2)}m): ΔE ${cal.shiftEsteM >= 0 ? '+' : ''}${cal.shiftEsteM.toFixed(2)}m · ΔN ${cal.shiftNorteM >= 0 ? '+' : ''}${cal.shiftNorteM.toFixed(2)}m`,
+      );
+    } catch {
+      onNotify('No se pudo completar la calibración en este punto');
+    } finally {
+      setIsQuickCalibrating(false);
+      setCalibSamples([]);
+    }
+  }, [antennaHeightM, calibSamples, isQuickCalibrating, onApplyShift, onNotify, target]);
+
+  const handleStartQuickCalibration = () => {
+    if (!calibSourceFix.isLiveHardware || !target) {
+      onNotify('Requiere señal GPS activa para calibrar sobre el punto geodésico');
+      return;
+    }
+    lastCalibTsRef.current = calibSourceFix.timestamp;
+    setCalibSamples([
+      {
+        lat: calibSourceFix.lat,
+        lng: calibSourceFix.lng,
+        alt: calibSourceFix.alt,
+        accuracy: calibSourceFix.accuracy || 3.5,
+        altitudeAccuracy: calibSourceFix.altitudeAccuracy ?? null,
+        esteRegven: calibSourceFix.esteRegven,
+        norteRegven: calibSourceFix.norteRegven,
+        speed: calibSourceFix.speed ?? null,
+        heading: calibSourceFix.heading ?? null,
+        timestamp: calibSourceFix.timestamp,
+      },
+    ]);
+    setIsQuickCalibrating(true);
+    onNotify(`Calibrando sobre ${target.id} (1/${TARGET_CALIB_SAMPLES}) · Mantén el teléfono fijo...`);
+  };
 
   // Cálculos reales en vivo hacia el vértice seleccionado
   const hasLiveGps = Boolean(gnssFix.isLiveHardware);
@@ -515,10 +719,56 @@ export default function PointLocateScreen({
     }
   };
 
-  // Posición horizontal del marcador en Cámara AR basado en giro relativo (FOV ±32°)
+  // Proyección 3D Pinhole de Cámara AR usando base ortonormal en Norte de Cuadrícula UTM
   const relBearing = guidance?.relativeDeg ?? null;
-  const arInView = relBearing !== null && Math.abs(relBearing) <= 32;
-  const arLeftPct = relBearing !== null ? 50 + (relBearing / 32) * 40 : 50;
+  const targetDzM =
+    hasLiveGps && target
+      ? hasCalibratedZ && Number.isFinite(target.cota) && Number.isFinite(gnssFix.alt)
+        ? target.cota - (gnssFix.alt + arTuning.cameraHeightM)
+        : -arTuning.cameraHeightM
+      : -arTuning.cameraHeightM;
+
+  let arProj: ArScreenProjection | null = null;
+  if (hasLiveGps && deltaEastM !== null && deltaNorthM !== null) {
+    if (compass.camBasisGrid) {
+      arProj = projectEnuTargetToArScreen({
+        dE: deltaEastM,
+        dN: deltaNorthM,
+        dZ: targetDzM,
+        basis: compass.camBasisGrid,
+        hfovDeg: arTuning.hfovDeg,
+        aspectRatio: arAspectRatio,
+      });
+    } else if (relBearing !== null && distanceM !== null) {
+      const absRel = Math.abs(relBearing);
+      const tanHalfH = Math.tan((arTuning.hfovDeg * Math.PI) / 360);
+      const inFront = absRel < 85;
+      const uPct = inFront
+        ? 50 + 50 * (Math.tan((relBearing * Math.PI) / 180) / tanHalfH)
+        : relBearing >= 0
+          ? 100
+          : 0;
+      arProj = {
+        inFront,
+        inView: inFront && uPct >= 3 && uPct <= 97,
+        uPct,
+        vPct: 54,
+        relAzimuthDeg: relBearing,
+        relElevationDeg: (Math.atan2(targetDzM, Math.max(0.1, distanceM)) * 180) / Math.PI,
+        slantDistanceM: Math.hypot(distanceM, targetDzM),
+      };
+    }
+  }
+
+  const compassSourceLabel =
+    compass.source === 'native_rotation_vector'
+      ? 'Brújula 3D'
+      : compass.source === 'magnetometer'
+        ? 'Brújula'
+        : compass.source === 'gps_course'
+          ? 'Rumbo GPS'
+          : 'Sin brújula';
+  const lowMagAccuracy = compass.magAccuracy !== null && compass.magAccuracy <= 1;
 
   return (
     <div className="flex flex-col w-full h-full overflow-y-auto no-scrollbar text-[#dde2f8] bg-[#0d1322] select-none pb-3 relative">
@@ -541,11 +791,7 @@ export default function PointLocateScreen({
           </span>
           <span className="text-[#3d494c]">|</span>
           <span className="font-stitch-mono text-[9.5px] text-[#bcc9cd] truncate">
-            {compass.source === 'magnetometer'
-              ? 'Brújula'
-              : compass.source === 'gps_course'
-                ? 'Rumbo GPS'
-                : 'Sin brújula'}
+            {compassSourceLabel}
           </span>
         </div>
 
@@ -735,7 +981,10 @@ export default function PointLocateScreen({
               isStaked={isTargetStaked}
             />
           ) : (
-            <div className="relative w-full h-full min-h-[285px] stitch-ar-grid bg-[#080e1d] rounded-xl overflow-hidden border border-[#242a3a] flex items-center justify-center">
+            <div
+              ref={arContainerRef}
+              className="relative w-full h-full min-h-[285px] stitch-ar-grid bg-[#080e1d] rounded-xl overflow-hidden border border-[#242a3a] flex items-center justify-center"
+            >
               <video
                 ref={videoRef}
                 playsInline
@@ -746,22 +995,130 @@ export default function PointLocateScreen({
                 }`}
               />
 
-              {/* Línea de horizonte + estado cámara */}
-              <div className="absolute inset-x-4 top-3 flex items-center justify-start pointer-events-none">
-                <span className="font-stitch-mono text-[10px] bg-[#0d1322]/85 border border-[#242a3a] text-[#4cd7f6] px-2 py-0.5 rounded">
-                  {cameraActive ? 'CÁMARA AR ACTIVA' : 'CÁMARA NO DISPONIBLE'}
-                </span>
+              {/* Retícula central sutil de referencia óptica */}
+              <div className="absolute inset-0 pointer-events-none flex items-center justify-center opacity-35">
+                <div className="w-8 h-px bg-[#4cd7f6]" />
+                <div className="w-px h-8 bg-[#4cd7f6] absolute" />
               </div>
 
+              {/* Estado cámara + calibración magnética + botón ajuste AR */}
+              <div className="absolute left-2.5 top-2.5 z-20 flex flex-col items-start gap-1 max-w-[60%]">
+                <div className="flex items-center gap-1">
+                  <span className="font-stitch-mono text-[9.5px] bg-[#0d1322]/85 border border-[#242a3a] text-[#4cd7f6] px-2 py-0.5 rounded">
+                    {cameraActive ? 'AR 3D ACTIVA' : 'CÁMARA NO DISPONIBLE'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowArTuning((s) => !s)}
+                    className={`px-1.5 py-0.5 rounded border font-stitch-mono text-[9.5px] font-bold flex items-center gap-1 ${
+                      showArTuning
+                        ? 'bg-[#4cd7f6] border-[#4cd7f6] text-[#003640]'
+                        : 'bg-[#0d1322]/85 border-[#242a3a] text-[#bcc9cd]'
+                    }`}
+                    title="Ajustar azimut, altura de cámara y HFOV"
+                  >
+                    <SlidersHorizontal className="w-3 h-3" />
+                    <span>AR</span>
+                  </button>
+                </div>
+                {lowMagAccuracy && (
+                  <span className="font-stitch-mono text-[9px] bg-[#ffb95f]/25 border border-[#ffb95f]/70 text-[#ffb95f] px-2 py-0.5 rounded backdrop-blur-sm">
+                    Calibra brújula (movimiento en 8)
+                  </span>
+                )}
+              </div>
+
+              {/* Panel compacto de ajuste fino AR (persistente) */}
+              {showArTuning && (
+                <div className="absolute top-12 left-2.5 right-2.5 z-30 bg-[#0d1322]/95 border border-[#2f3445] rounded-xl p-2.5 shadow-2xl backdrop-blur-md space-y-2 font-stitch-mono text-[9.5px]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[#bcc9cd]">
+                      Trim Azimut:{' '}
+                      <strong className="text-[#4cd7f6]">
+                        {arTuning.compassTrimDeg >= 0 ? '+' : ''}
+                        {arTuning.compassTrimDeg}°
+                      </strong>
+                    </span>
+                    <div className="flex items-center gap-1">
+                      {[-5, -1, 1, 5].map((delta) => (
+                        <button
+                          key={delta}
+                          type="button"
+                          onClick={() =>
+                            updateArTuning({
+                              ...arTuning,
+                              compassTrimDeg: Math.max(
+                                -45,
+                                Math.min(45, arTuning.compassTrimDeg + delta),
+                              ),
+                            })
+                          }
+                          className="px-1.5 py-0.5 rounded bg-[#242a3a] text-[#dde2f8]"
+                        >
+                          {delta > 0 ? `+${delta}°` : `${delta}°`}
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() => updateArTuning({ ...arTuning, compassTrimDeg: 0 })}
+                        className="px-1.5 py-0.5 rounded bg-[#191f2f] border border-[#2f3445] text-[#ffb95f]"
+                      >
+                        0°
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[#bcc9cd]">Altura cam:</span>
+                    <div className="flex items-center gap-1">
+                      {[1.2, 1.45, 1.7].map((h) => (
+                        <button
+                          key={h}
+                          type="button"
+                          onClick={() => updateArTuning({ ...arTuning, cameraHeightM: h })}
+                          className={`px-2 py-0.5 rounded ${
+                            Math.abs(arTuning.cameraHeightM - h) < 0.05
+                              ? 'bg-[#4edea3] text-[#003824] font-bold'
+                              : 'bg-[#242a3a] text-[#dde2f8]'
+                          }`}
+                        >
+                          {h.toFixed(2)}m
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[#bcc9cd]">HFOV lente:</span>
+                    <div className="flex items-center gap-1">
+                      {[46, 52, 60].map((fov) => (
+                        <button
+                          key={fov}
+                          type="button"
+                          onClick={() => updateArTuning({ ...arTuning, hfovDeg: fov })}
+                          className={`px-2 py-0.5 rounded ${
+                            arTuning.hfovDeg === fov
+                              ? 'bg-[#4cd7f6] text-[#003640] font-bold'
+                              : 'bg-[#242a3a] text-[#dde2f8]'
+                          }`}
+                        >
+                          {fov}°
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {hasLiveGps && distanceM !== null ? (
-                arInView || relBearing === null ? (
+                arProj && arProj.inView ? (
                   <div
-                    className="relative z-10 flex flex-col items-center transition-all duration-150"
+                    className="z-10 flex flex-col items-center transition-all duration-75 pointer-events-none"
                     style={{
                       position: 'absolute',
-                      left: `${arLeftPct}%`,
-                      top: '46%',
-                      transform: 'translate(-50%, -50%)',
+                      left: `${arProj.uPct}%`,
+                      top: `${arProj.vPct}%`,
+                      transform: 'translate(-50%, -88%)',
                     }}
                   >
                     <div className="bg-[#0d1322]/90 border-2 border-[#4edea3] px-2.5 py-1 rounded-lg text-[#dde2f8] font-stitch-mono text-[11px] font-bold shadow-xl flex items-center gap-1.5 whitespace-nowrap">
@@ -770,27 +1127,58 @@ export default function PointLocateScreen({
                         {target.id} · {formatFieldDistance(distanceM)}
                       </span>
                     </div>
-                    <div className="w-0.5 h-16 bg-gradient-to-b from-[#4edea3] to-transparent" />
-                    <div className="w-8 h-8 rounded-full border-2 border-[#4edea3] bg-[#4edea3]/20 flex items-center justify-center">
-                      <div className="w-2.5 h-2.5 rounded-full bg-[#4edea3]" />
+                    <div className="w-0.5 h-12 bg-gradient-to-b from-[#4edea3] to-[#4edea3]/30" />
+                    <div className="w-7 h-7 rounded-full border-2 border-[#4edea3] bg-[#4edea3]/20 flex items-center justify-center shadow-md">
+                      <div className="w-2 h-2 rounded-full bg-[#4edea3]" />
                     </div>
                   </div>
-                ) : (
+                ) : arProj ? (
                   <div className="relative z-10 bg-[#0d1322]/90 border border-[#ffb95f] px-3.5 py-2 rounded-xl flex items-center gap-2 shadow-xl">
-                    {relBearing < 0 ? (
-                      <ArrowLeft className="w-5 h-5 text-[#ffb95f]" />
+                    {Math.abs(arProj.relAzimuthDeg) > 12 || !arProj.inFront ? (
+                      arProj.relAzimuthDeg < 0 ? (
+                        <ArrowLeft className="w-5 h-5 text-[#ffb95f]" />
+                      ) : (
+                        <ArrowRight className="w-5 h-5 text-[#ffb95f]" />
+                      )
+                    ) : arProj.relElevationDeg < 0 ? (
+                      <ArrowDown className="w-5 h-5 text-[#ffb95f]" />
                     ) : (
-                      <ArrowRight className="w-5 h-5 text-[#ffb95f]" />
+                      <ArrowUp className="w-5 h-5 text-[#ffb95f]" />
                     )}
                     <div className="flex flex-col">
                       <span className="font-stitch-headline text-[12px] font-bold text-[#ffb95f]">
-                        {relBearing < 0
-                          ? `Gira ${Math.round(Math.abs(relBearing))}° a la izquierda`
-                          : `Gira ${Math.round(relBearing)}° a la derecha`}
+                        {Math.abs(arProj.relAzimuthDeg) > 12 || !arProj.inFront
+                          ? arProj.relAzimuthDeg < 0
+                            ? `Gira ${Math.round(Math.abs(arProj.relAzimuthDeg))}° a la izquierda`
+                            : `Gira ${Math.round(arProj.relAzimuthDeg)}° a la derecha`
+                          : arProj.relElevationDeg < 0
+                            ? `Inclina ${Math.round(Math.abs(arProj.relElevationDeg))}° hacia abajo`
+                            : `Inclina ${Math.round(arProj.relElevationDeg)}° hacia arriba`}
                       </span>
                       <span className="font-stitch-mono text-[10px] text-[#bcc9cd]">
                         {target.id} a {formatFieldDistance(distanceM)}
                       </span>
+                    </div>
+                  </div>
+                ) : (
+                  <div
+                    className="z-10 flex flex-col items-center pointer-events-none"
+                    style={{
+                      position: 'absolute',
+                      left: '50%',
+                      top: '50%',
+                      transform: 'translate(-50%, -88%)',
+                    }}
+                  >
+                    <div className="bg-[#0d1322]/90 border-2 border-[#4edea3] px-2.5 py-1 rounded-lg text-[#dde2f8] font-stitch-mono text-[11px] font-bold shadow-xl flex items-center gap-1.5 whitespace-nowrap">
+                      <MapPin className="w-3.5 h-3.5 text-[#4edea3]" />
+                      <span>
+                        {target.id} · {formatFieldDistance(distanceM)}
+                      </span>
+                    </div>
+                    <div className="w-0.5 h-12 bg-gradient-to-b from-[#4edea3] to-transparent" />
+                    <div className="w-7 h-7 rounded-full border-2 border-[#4edea3] bg-[#4edea3]/20 flex items-center justify-center">
+                      <div className="w-2 h-2 rounded-full bg-[#4edea3]" />
                     </div>
                   </div>
                 )
@@ -800,15 +1188,44 @@ export default function PointLocateScreen({
                 </div>
               )}
 
-              {cutFillM !== null && (
-                <div className="absolute bottom-2.5 left-2.5 z-10 bg-[#0d1322]/85 border border-[#242a3a] px-2 py-0.5 rounded font-stitch-mono text-[10px] text-[#4edea3] flex items-center gap-1">
-                  <ArrowDownToLine className="w-3 h-3" />
-                  <span>
-                    {cutFillM < 0 ? 'Corte' : 'Relleno'}: {cutFillM >= 0 ? '+' : ''}
-                    {cutFillM.toFixed(2)}m
-                  </span>
+              {/* Telemetría geodésica inferior + botón rápido de calibración */}
+              <div className="absolute bottom-2.5 left-2.5 right-2.5 z-20 flex items-end justify-between gap-2 pointer-events-none">
+                <div className="flex flex-col gap-1">
+                  {cutFillM !== null && (
+                    <div className="bg-[#0d1322]/85 border border-[#242a3a] px-2 py-0.5 rounded font-stitch-mono text-[9.5px] text-[#4edea3] flex items-center gap-1">
+                      <ArrowDownToLine className="w-3 h-3" />
+                      <span>
+                        {cutFillM < 0 ? 'Corte' : 'Relleno'}: {cutFillM >= 0 ? '+' : ''}
+                        {cutFillM.toFixed(2)}m
+                      </span>
+                    </div>
+                  )}
+                  <div className="bg-[#0d1322]/85 border border-[#242a3a] px-2 py-0.5 rounded font-stitch-mono text-[9px] text-[#bcc9cd]">
+                    Decl {compass.declinationDeg.toFixed(1)}° · Conv{' '}
+                    {compass.convergenceDeg >= 0 ? '+' : ''}
+                    {compass.convergenceDeg.toFixed(2)}°
+                    {compass.cameraPitchDeg !== null
+                      ? ` · P ${Math.round(compass.cameraPitchDeg)}°`
+                      : ''}
+                  </div>
                 </div>
-              )}
+
+                {hasLiveGps && !hasActiveShift && distanceM !== null && distanceM <= 8 && (
+                  <button
+                    type="button"
+                    onClick={handleStartQuickCalibration}
+                    disabled={isQuickCalibrating}
+                    className="pointer-events-auto px-2.5 py-1.5 rounded-lg bg-[#4edea3] text-[#003824] font-stitch-headline text-[10px] font-bold uppercase shadow-lg flex items-center gap-1 disabled:opacity-70"
+                  >
+                    <Crosshair className="w-3.5 h-3.5" />
+                    <span>
+                      {isQuickCalibrating
+                        ? `Calibrando ${calibSamples.length}/${TARGET_CALIB_SAMPLES}`
+                        : `Calibrar en ${target.id}`}
+                    </span>
+                  </button>
+                )}
+              </div>
             </div>
           )}
         </div>
@@ -939,10 +1356,26 @@ export default function PointLocateScreen({
                 />
               </div>
             </div>
+            <button
+              type="button"
+              disabled={!hasLiveGps || isQuickCalibrating}
+              onClick={handleStartQuickCalibration}
+              className="w-full h-10 bg-[#4edea3]/15 hover:bg-[#4edea3]/25 border border-[#4edea3]/60 text-[#4edea3] rounded-lg font-stitch-headline text-[11px] font-bold uppercase flex items-center justify-center gap-1.5 disabled:opacity-45"
+            >
+              <Crosshair className="w-4 h-4" />
+              <span>
+                {isQuickCalibrating
+                  ? `Calibrando en ${target.id} (${calibSamples.length}/${TARGET_CALIB_SAMPLES})...`
+                  : `Calibrar aquí (Punto Geodésico ${target.id})`}
+              </span>
+            </button>
+
             <div className="flex gap-2 pt-1">
               <button
                 type="button"
                 onClick={() => {
+                  setIsQuickCalibrating(false);
+                  setCalibSamples([]);
                   setDraftShiftE('0.000');
                   setDraftShiftN('0.000');
                   onApplyShift(0, 0);

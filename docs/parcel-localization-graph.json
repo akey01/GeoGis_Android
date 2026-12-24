@@ -1,0 +1,187 @@
+{
+  "name": "GeoGIS6 Parcel Localization & AR Stakeout Graph",
+  "version": "1.0.0",
+  "description": "Reusable dependency, coordinate-frame, and sensor dataflow graph for GeoGIS6 Android parcel localization, GNSS filtering, and AR stakeout.",
+  "nodes": [
+    {
+      "id": "native_gnss_plugin",
+      "path": "native-android/GeoGisGnssPlugin.java",
+      "mirrorPath": "android/app/src/main/java/com/geogis6/mobile/GeoGisGnssPlugin.java",
+      "layer": "android_native",
+      "exports": ["start", "stop", "getStatus", "getLastLocation", "getOrientation"],
+      "events": ["gnssStatus", "gnssLocation", "compassOrientation"],
+      "frames": ["WGS84_LLA", "Magnetic_ENU", "TrueNorth_ENU"],
+      "responsibility": "Direct Android LocationManager GPS fixes, NMEA GSA/GGA parsing (DOP, fixQuality, geoidSeparation), GnssStatus satellites, and hardware-fused SensorManager TYPE_ROTATION_VECTOR 3D camera basis rotated to True North via GeomagneticField."
+    },
+    {
+      "id": "mobile_native_bridge",
+      "path": "lib/mobileNativeGnss.ts",
+      "layer": "capacitor_bridge",
+      "exports": [
+        "useNativeGnssStatus",
+        "useNativeGnssLocation",
+        "useNativeCompassOrientation",
+        "NativeGnssSnapshot",
+        "NativeGnssLocation",
+        "NativeCompassOrientation"
+      ],
+      "responsibility": "Ref-counted Capacitor bridge exposing live satellite status, native GPS_PROVIDER fixes, and True-North 3D orientation without prematurely stopping listeners across screen transitions."
+    },
+    {
+      "id": "field_data_crs",
+      "path": "components/geogis6-mobile/data/fieldData.ts",
+      "layer": "crs_domain",
+      "exports": [
+        "ensureVenezuelaProjections",
+        "buildFieldParcelFromVertices",
+        "parseCloudProjectParcels",
+        "geoToUtmGrs80",
+        "formatAzimuthDms"
+      ],
+      "frames": ["EPSG:4326", "EPSG:2201-2204 (REGVEN UTM)", "EPSG:24818-24821 (PSAD56)"],
+      "responsibility": "Official IGVSB Venezuela proj4 definitions, parcel construction, and cloud JSON parsing ensuring WGS84 lat/lng are derived from REGVEN UTM when source result is PSAD56."
+    },
+    {
+      "id": "geo_engine",
+      "path": "lib/geo-engine.ts",
+      "layer": "geodesy_engine",
+      "exports": ["GeoEngine", "PATVEN98", "HAYFORD", "GRS80"],
+      "frames": ["Hayford_1924", "GRS80", "PATVEN98_Badekas3D", "RIGIDA02"],
+      "responsibility": "Server/shared geodetic transformation engine (Badekas 3D, RIGIDA02 Adicora local shift, UTM <-> Geo conversions)."
+    },
+    {
+      "id": "mobile_gnss_correction",
+      "path": "lib/mobileGnssCorrection.ts",
+      "layer": "filtering_calibration",
+      "exports": [
+        "selectMotionAwareSamples",
+        "applyGnssFilterAndCorrection",
+        "computeOnePointCalibration",
+        "computeGnssFieldStats",
+        "regvenToPsad56",
+        "psad56ToRegven"
+      ],
+      "frames": ["Raw_WGS84", "Filtered_REGVEN_UTM", "Calibrated_REGVEN_UTM"],
+      "responsibility": "Motion- and age-aware GNSS sample gating (eliminates trailing moving-average lag when stopping at a geodetic monument), 3-sigma outlier rejection, 1-point site calibration, antenna height and geoid undulation corrections."
+    },
+    {
+      "id": "mobile_compass_ar",
+      "path": "lib/mobileCompass.ts",
+      "layer": "orientation_ar_math",
+      "exports": [
+        "estimateVenezuelaDeclinationDeg",
+        "computeUtmMeridianConvergenceDeg",
+        "computeDeviceOrientationBasis",
+        "rotateEnuVecClockwise",
+        "rotateCameraBasisClockwise",
+        "projectEnuTargetToArScreen",
+        "useDeviceCompass",
+        "getDirectionGuidance",
+        "computeWeightedGnssAverage"
+      ],
+      "frames": ["Magnetic_ENU", "TrueNorth_ENU", "UTM_GridNorth_ENU", "Camera_XYZ", "AR_Screen_UV"],
+      "responsibility": "Full 3D tilt-compensated W3C DeviceOrientation matrix, native rotation vector consumer, WMM2025 Venezuela magnetic declination, UTM meridian convergence, absolute-event isolation, and isotropic pinhole AR projection."
+    },
+    {
+      "id": "mobile_shell",
+      "path": "components/geogis6-mobile/GeoGis6MobileShell.tsx",
+      "layer": "orchestrator",
+      "exports": ["GeoGis6MobileShell"],
+      "responsibility": "Owns rawGnssFix, correctedGnssFix, gnssSamples (reset on UTM huso change), prioritized native GPS ingestion with fresh WebView fallback (maximumAge: 0), correction config, and passes telemetry to all 4 mobile screens."
+    },
+    {
+      "id": "point_locate_screen",
+      "path": "components/geogis6-mobile/PointLocateScreen.tsx",
+      "layer": "ui_stakeout_ar",
+      "exports": ["PointLocateScreen"],
+      "responsibility": "Live stakeout HUD, StakeoutRadar host, perspective 3D AR camera overlay with container ResizeObserver aspect ratio, magnetic calibration warning, persistent AR tuning (azimuth trim, camera height, lens HFOV), and 1-tap geodetic point calibration."
+    },
+    {
+      "id": "stakeout_radar",
+      "path": "components/geogis6-mobile/StakeoutRadar.tsx",
+      "layer": "ui_radar",
+      "exports": ["StakeoutRadar"],
+      "responsibility": "Auto-scaled North-Up / Heading-Up SVG stakeout radar consuming UTM Grid-North azimuth and device heading."
+    },
+    {
+      "id": "project_map_screen",
+      "path": "components/geogis6-mobile/ProjectMapScreen.tsx",
+      "layer": "ui_map",
+      "exports": ["ProjectMapScreen"],
+      "responsibility": "OpenLayers EPSG:3857 map rendering parcel polygons, vertices, and corrected live GNSS rover puck + accuracy ring."
+    },
+    {
+      "id": "gnss_diagnostics_screen",
+      "path": "components/geogis6-mobile/GnssDiagnosticsScreen.tsx",
+      "layer": "ui_diagnostics",
+      "exports": ["GnssDiagnosticsScreen"],
+      "responsibility": "Native satellite skyplot/CN0, dispersion bullseye, IMU bubble level, convergence chart, manual Shift/antenna/geoid settings, and 10-epoch BM calibration."
+    },
+    {
+      "id": "math_verification_script",
+      "path": "scripts/verify-localization-math.mjs",
+      "layer": "verification",
+      "exports": [],
+      "responsibility": "Standalone Node verification suite covering 3D tilt compensation, Venezuela WMM2025 declination, UTM convergence, AR pinhole ground projection, motion-aware GNSS gating, and 1-point calibration idempotency."
+    }
+  ],
+  "edges": [
+    { "from": "native_gnss_plugin", "to": "mobile_native_bridge", "payload": "gnssStatus, gnssLocation, compassOrientation" },
+    { "from": "mobile_native_bridge", "to": "mobile_shell", "payload": "NativeGnssSnapshot, NativeGnssLocation" },
+    { "from": "mobile_native_bridge", "to": "mobile_compass_ar", "payload": "NativeCompassOrientation (True-North 3D basis)" },
+    { "from": "field_data_crs", "to": "mobile_shell", "payload": "FieldParcel[] (WGS84 + REGVEN UTM), geoToUtmGrs80" },
+    { "from": "geo_engine", "to": "field_data_crs", "payload": "PATVEN98 / RIGIDA02 conventions (shared reference)" },
+    { "from": "mobile_shell", "to": "mobile_gnss_correction", "payload": "rawGnssFix, gnssSamples, GnssCorrectionConfig" },
+    { "from": "mobile_gnss_correction", "to": "mobile_shell", "payload": "correctedGnssFix, GnssFieldStats" },
+    { "from": "mobile_shell", "to": "point_locate_screen", "payload": "correctedGnssFix, rawGnssFix, parcel, shiftEste/shiftNorte" },
+    { "from": "mobile_shell", "to": "project_map_screen", "payload": "correctedGnssFix, parcels" },
+    { "from": "mobile_shell", "to": "gnss_diagnostics_screen", "payload": "rawGnssFix, correctedGnssFix, gnssStats, nativeGnss" },
+    { "from": "mobile_compass_ar", "to": "point_locate_screen", "payload": "headingDeg (UTM Grid North), camBasisGrid, AR (u%, v%), declinationDeg, convergenceDeg, magAccuracy" },
+    { "from": "point_locate_screen", "to": "stakeout_radar", "payload": "deltaNorthM, deltaEastM, targetAzimuthDeg, deviceHeadingDeg" },
+    { "from": "mobile_gnss_correction", "to": "point_locate_screen", "payload": "computeOnePointCalibration (1-tap geodetic benchmark)" }
+  ],
+  "knownFailureModes": [
+    {
+      "id": "euler_gimbal_lock",
+      "symptom": "AR marker jumps 20-90 deg horizontally when phone is held upright and tilted/rolled slightly.",
+      "cause": "Using naive 360 - event.alpha instead of full 3D rotation matrix R = Rz(alpha)*Rx(beta)*Ry(gamma) or Android TYPE_ROTATION_VECTOR.",
+      "fix": "computeDeviceOrientationBasis() and native SensorManager.getRotationMatrixFromVector()."
+    },
+    {
+      "id": "dual_orientation_event_collision",
+      "symptom": "Compass heading oscillates/drifts erratically on Android WebView.",
+      "cause": "Registering both deviceorientationabsolute and relative deviceorientation into the same smoother.",
+      "fix": "Ignore non-absolute deviceorientation events once an absolute event has been observed."
+    },
+    {
+      "id": "missing_declination_and_convergence",
+      "symptom": "AR pin consistently shifted ~2.1-3.1 m laterally at 10-15 m distance in Venezuela.",
+      "cause": "Magnetometer references Magnetic North (-10 to -14 deg W in Venezuela) while atan2(dE, dN) references UTM Grid North.",
+      "fix": "Rotate basis by GeomagneticField / WMM2025 declination to True North, then subtract UTM meridian convergence."
+    },
+    {
+      "id": "hardcoded_1d_ar_projection",
+      "symptom": "AR pin floats visually behind ground geodetic monument by 2-3 m when aiming downward.",
+      "cause": "Hardcoded top: 46% and linear horizontal mapping relBearing/32*40.",
+      "fix": "Isotropic pinhole 3D projection projectEnuTargetToArScreen() using camera basis, live container aspect ratio, HFOV, and ground plane dZ."
+    },
+    {
+      "id": "gnss_moving_average_lag",
+      "symptom": "Reported distance stays 2-4 m away for several seconds after standing directly on the geodetic point.",
+      "cause": "Unbounded 6-sample dynamic moving average includes stale walking positions.",
+      "fix": "selectMotionAwareSamples() with timestamp age limit and contiguous spatial cluster gating, plus native GPS_PROVIDER and maximumAge: 0."
+    },
+    {
+      "id": "epoch_and_standalone_gnss_bias",
+      "symptom": "Residual 1-3.5 m offset even while stationary on an IGVSB/SIRGAS-REGVEN monument.",
+      "cause": "Standalone phone L1/L5 accuracy limits plus ~0.45 m tectonic drift between REGVEN (1995.4) and WGS84/ITRF2020 (2026).",
+      "fix": "1-tap 5-epoch calibration on known geodetic point directly from PointLocateScreen / Shift modal."
+    },
+    {
+      "id": "psad56_latlng_leak_on_cloud_parse",
+      "symptom": "Parcel vertices plotted hundreds of meters away when imported with direction regven_canoa.",
+      "cause": "parseCloudProjectParcels trusted pt.result.lat/lng even when isResultCanoa was true.",
+      "fix": "Leave lat/lng unset when isResultCanoa is true and REGVEN UTM exists so buildFieldParcelFromVertices projects from REGVEN EPSG to EPSG:4326."
+    }
+  ]
+}

@@ -453,9 +453,10 @@ export function parseCloudProjectParcels(rawContent: unknown, projectName: strin
         }
       }
 
-      // Geographic fallback
+      // Geographic fallback (avoid trusting PSAD56 lat/lng when result is La Canoa and REGVEN UTM is valid)
       const rLat = Number(pt.result?.lat ?? pt.input?.lat);
       const rLng = Number(pt.result?.lng ?? pt.input?.lng);
+      const hasValidRegvenUtm = esteRegven !== undefined && norteRegven !== undefined;
       if (
         Number.isFinite(rLat) &&
         Number.isFinite(rLng) &&
@@ -463,9 +464,11 @@ export function parseCloudProjectParcels(rawContent: unknown, projectName: strin
         Math.abs(rLng) <= 180 &&
         (rLat !== 0 || rLng !== 0)
       ) {
-        lat = rLat;
-        lng = rLng;
-        if (esteRegven === undefined || norteRegven === undefined) {
+        if (!isResultCanoa || !hasValidRegvenUtm) {
+          lat = rLat;
+          lng = rLng;
+        }
+        if (!hasValidRegvenUtm) {
           try {
             const [re, rn] = proj4('EPSG:4326', regvenEpsg, [rLng, rLat]);
             esteRegven = re;
