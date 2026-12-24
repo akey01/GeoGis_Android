@@ -19,7 +19,7 @@ export const GITHUB_RELEASE_API_URL =
 // Stamped automatically by build-apk workflow (updated in production build)
 export const APP_VERSION_CODE = 612;
 export const APP_VERSION_NAME = '6.0.12';
-export const APP_NATIVE_VERSION_CODE = 653;
+export const APP_NATIVE_VERSION_CODE = 654;
 
 // ── Registrar proyecciones oficiales IGVSB Venezuela (Zonas 18N a 21N) ───────
 let projDefsRegistered = false;

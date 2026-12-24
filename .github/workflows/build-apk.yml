@@ -59,7 +59,7 @@ jobs:
           run_number = int(os.environ.get("GITHUB_RUN_NUMBER", "12"))
           version_code = 600 + run_number
           version_name = f"6.0.{run_number}"
-          native_version_code = 653
+          native_version_code = 654
 
           field_data = Path("components/geogis6-mobile/data/fieldData.ts")
           if field_data.exists():
@@ -98,7 +98,7 @@ jobs:
           run_number = int(os.environ.get("GITHUB_RUN_NUMBER", "12"))
           version_code = 600 + run_number
           version_name = f"6.0.{run_number}"
-          native_version_code = 653
+          native_version_code = 654
 
           bundle_path = Path(shutil.make_archive("geogis6-web-bundle", "zip", root_dir="out"))
           sha256 = hashlib.sha256(bundle_path.read_bytes()).hexdigest()

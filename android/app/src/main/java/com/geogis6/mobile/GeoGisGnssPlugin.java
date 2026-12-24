@@ -317,6 +317,7 @@ public class GeoGisGnssPlugin extends Plugin {
         isListening = false;
     }
 
+    @SuppressWarnings("deprecation")
     private JSObject buildLocationPayload(Location location) {
         double lat = location.getLatitude();
         double lng = location.getLongitude();
@@ -384,20 +385,9 @@ public class GeoGisGnssPlugin extends Plugin {
         double cameraPitchDeg = Math.toDegrees(Math.asin(clampedFwdZ));
         double cameraRollDeg = Math.toDegrees(Math.atan2(camRight[2], camUp[2]));
 
-        JSArray rightArr = new JSArray();
-        rightArr.put(round4(camRight[0]));
-        rightArr.put(round4(camRight[1]));
-        rightArr.put(round4(camRight[2]));
-
-        JSArray upArr = new JSArray();
-        upArr.put(round4(camUp[0]));
-        upArr.put(round4(camUp[1]));
-        upArr.put(round4(camUp[2]));
-
-        JSArray fwdArr = new JSArray();
-        fwdArr.put(round4(camForward[0]));
-        fwdArr.put(round4(camForward[1]));
-        fwdArr.put(round4(camForward[2]));
+        JSArray rightArr = toJsArray(camRight);
+        JSArray upArr = toJsArray(camUp);
+        JSArray fwdArr = toJsArray(camForward);
 
         JSObject payload = new JSObject();
         payload.put("available", true);
@@ -414,6 +404,14 @@ public class GeoGisGnssPlugin extends Plugin {
         return payload;
     }
 
+    private static JSArray toJsArray(double[] vec) {
+        JSArray arr = new JSArray();
+        arr.put(Double.valueOf(round4(vec[0])));
+        arr.put(Double.valueOf(round4(vec[1])));
+        arr.put(Double.valueOf(round4(vec[2])));
+        return arr;
+    }
+
     private double computeDeclinationDeg(long nowMs) {
         float lat = hasLocationForDeclination ? (float) lastLat : 10.4806f;
         float lng = hasLocationForDeclination ? (float) lastLng : -66.9036f;
@@ -421,7 +419,7 @@ public class GeoGisGnssPlugin extends Plugin {
         try {
             GeomagneticField field = new GeomagneticField(lat, lng, alt, nowMs);
             float decl = field.getDeclination();
-            if (Float.isFinite(decl)) {
+            if (!Float.isNaN(decl) && !Float.isInfinite(decl)) {
                 return decl;
             }
         } catch (Exception ignored) {
