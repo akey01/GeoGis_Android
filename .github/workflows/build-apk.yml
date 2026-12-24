@@ -59,7 +59,7 @@ jobs:
           run_number = int(os.environ.get("GITHUB_RUN_NUMBER", "12"))
           version_code = 600 + run_number
           version_name = f"6.0.{run_number}"
-          native_version_code = 612
+          native_version_code = 653
 
           field_data = Path("components/geogis6-mobile/data/fieldData.ts")
           if field_data.exists():
@@ -98,7 +98,7 @@ jobs:
           run_number = int(os.environ.get("GITHUB_RUN_NUMBER", "12"))
           version_code = 600 + run_number
           version_name = f"6.0.{run_number}"
-          native_version_code = 612
+          native_version_code = 653
 
           bundle_path = Path(shutil.make_archive("geogis6-web-bundle", "zip", root_dir="out"))
           sha256 = hashlib.sha256(bundle_path.read_bytes()).hexdigest()
@@ -114,7 +114,7 @@ jobs:
               "bundleUrl": "https://github.com/akey01/GeoGis_Android/releases/latest/download/geogis6-web-bundle.zip",
               "bundleSha256": sha256,
               "releaseApiUrl": "https://api.github.com/repos/akey01/GeoGis_Android/releases/latest",
-              "notes": f"GeoGIS6 Mobile v{version_name} (Build {version_code}): Diagnóstico GNSS táctico real, corrección de coordenadas y calibración 1-punto + plugin nativo de satélites."
+              "notes": f"GeoGIS6 Mobile v{version_name} (Build {version_code}): Localización AR 3D con declinación magnética, GPS nativo directo, NMEA GGA, sensor TYPE_ROTATION_VECTOR y calibración 1-punto."
           }
           Path("public/apk-version.json").write_text(
               json.dumps(manifest, indent=2, ensure_ascii=False) + "\n",
