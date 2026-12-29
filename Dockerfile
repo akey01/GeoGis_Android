@@ -10,7 +10,6 @@ RUN apt-get update && apt-get install -y \
     && rm -rf /var/lib/apt/lists/*
 
 COPY package*.json ./
-COPY patches ./patches
 RUN npm install --legacy-peer-deps
 
 COPY . .
