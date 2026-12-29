@@ -11,36 +11,155 @@ import XYZ from 'ol/source/XYZ';
 import Feature from 'ol/Feature';
 import { Circle as OlCircle, LineString, Point, Polygon } from 'ol/geom';
 import { fromLonLat, toLonLat } from 'ol/proj';
-import { Fill, Stroke, Style, Text, Circle as CircleStyle } from 'ol/style';
+import { Fill, RegularShape, Stroke, Style, Text, Circle as CircleStyle } from 'ol/style';
 import { boundingExtent, createEmpty, extend as extendExtent, isEmpty as isExtentEmpty } from 'ol/extent';
 import { getDistance } from 'ol/sphere';
 import { defaults as defaultInteractions } from 'ol/interaction';
+import proj4 from 'proj4';
 import {
+  AlertTriangle,
+  ArrowDown,
+  ArrowLeft,
   ArrowRight,
+  ArrowUp,
+  Check,
   Compass,
   Crosshair,
   FolderOpen,
   Layers,
   List,
+  Magnet,
   Maximize2,
   Minus,
+  Move,
   Navigation,
   Plus,
+  RotateCcw,
   Ruler,
   Satellite,
   Search,
+  ShieldAlert,
+  ShieldCheck,
   Trash2,
+  Undo2,
   X,
 } from 'lucide-react';
 import {
+  ensureVenezuelaProjections,
   formatCoord,
+  geoToUtmGrs80,
   type BaseMapLayerId,
   type CrsMode,
   type FieldParcel,
   type LiveGnssFix,
   type SyncedProject,
 } from './data/fieldData';
+import {
+  DEFAULT_OSNAP_ENABLED,
+  OSNAP_SHORT_LABEL,
+  alignParcelTwoPoints,
+  checkParcelOverlaps,
+  collectVisibleOsnapGuides,
+  computePolygonCentroid,
+  findBestOsnap,
+  moveSingleVertex,
+  translateParcelRigid,
+  type OsnapCandidate,
+  type OsnapEnabledMap,
+  type OsnapMode,
+  type OverlapCheckResult,
+  type UtmPoint,
+} from '@/lib/mobileCadOsnap';
 import GeoGisCopyright from '@/components/ui/GeoGisCopyright';
+
+type CadToolMode = 'off' | 'move_p2p' | 'align_2p' | 'edit_vertex';
+type CadStep = 'pick_base1' | 'pick_target1' | 'pick_base2' | 'pick_target2' | 'confirm';
+
+interface CadBasePoint {
+  e: number;
+  n: number;
+  label: string;
+  vertexIndex?: number;
+  vertexId?: string;
+}
+
+interface CadPreviewState {
+  vertices: UtmPoint[];
+  summary: string;
+  overlap: OverlapCheckResult;
+  dE: number;
+  dN: number;
+  rotationDeg?: number;
+}
+
+interface UndoSnapshot {
+  parcelId: string;
+  parcelCode: string;
+  vertices: Array<{ id: string; esteRegven: number; norteRegven: number; cota: number }>;
+}
+
+const OSNAP_MODES: OsnapMode[] = [
+  'endpoint',
+  'midpoint',
+  'intersection',
+  'perpendicular',
+  'center',
+  'nearest',
+];
+
+const OSNAP_MODE_COLOR: Record<OsnapMode, string> = {
+  endpoint: '#4edea3',
+  midpoint: '#4cd7f6',
+  intersection: '#ffb95f',
+  perpendicular: '#c084fc',
+  center: '#38bdf8',
+  nearest: '#fb7185',
+};
+
+function regvenEpsgFor(huso: number): string {
+  const h = [18, 19, 20, 21].includes(Number(huso)) ? Number(huso) : 19;
+  return `EPSG:220${h - 17}`;
+}
+
+function utmTo3857(e: number, n: number, huso: number): [number, number] {
+  ensureVenezuelaProjections();
+  const [lng, lat] = proj4(regvenEpsgFor(huso), 'EPSG:4326', [e, n]);
+  return fromLonLat([lng, lat]) as [number, number];
+}
+
+function coord3857ToUtm(coord: number[], huso: number): UtmPoint {
+  const [lng, lat] = toLonLat(coord);
+  const utm = geoToUtmGrs80(lat, lng, huso);
+  return { e: utm.este, n: utm.norte };
+}
+
+function buildOsnapSymbolStyle(mode: OsnapMode, label: string): Style {
+  const color = OSNAP_MODE_COLOR[mode];
+  const stroke = new Stroke({ color, width: 2.4 });
+  const fill = new Fill({ color: 'rgba(8, 14, 29, 0.55)' });
+
+  const image =
+    mode === 'endpoint'
+      ? new RegularShape({ points: 4, radius: 10, angle: Math.PI / 4, stroke, fill })
+      : mode === 'midpoint'
+        ? new RegularShape({ points: 3, radius: 10.5, angle: 0, stroke, fill })
+        : mode === 'intersection'
+          ? new RegularShape({ points: 4, radius: 11, radius2: 0, angle: Math.PI / 4, stroke })
+          : mode === 'perpendicular'
+            ? new RegularShape({ points: 4, radius: 9, angle: 0, stroke, fill })
+            : new CircleStyle({ radius: 9, stroke, fill });
+
+  return new Style({
+    image,
+    text: new Text({
+      text: label,
+      offsetY: -20,
+      font: '700 10px "JetBrains Mono", monospace',
+      fill: new Fill({ color }),
+      stroke: new Stroke({ color: '#080e1d', width: 3.5 }),
+    }),
+  });
+}
 
 interface ProjectMapScreenProps {
   project: SyncedProject | null;
@@ -56,6 +175,11 @@ interface ProjectMapScreenProps {
   onOpenParcel: () => void;
   onOpenProjects: () => void;
   onCreateStarterParcel?: () => void;
+  onUpdateParcelVertices?: (
+    parcelId: string,
+    updatedVertices: Array<{ id: string; esteRegven: number; norteRegven: number; cota?: number }>,
+    summaryMsg?: string,
+  ) => void;
   onStakeVertex: (vertexId: string) => void;
   onCenterGps: () => void;
   onNotify: (msg: string) => void;
@@ -90,6 +214,7 @@ export default function ProjectMapScreen({
   onOpenParcel,
   onOpenProjects,
   onCreateStarterParcel,
+  onUpdateParcelVertices,
   onStakeVertex,
   onCenterGps,
   onNotify,
@@ -105,6 +230,7 @@ export default function ProjectMapScreen({
   const verticesSourceRef = useRef<VectorSource>(new VectorSource());
   const gnssSourceRef = useRef<VectorSource>(new VectorSource());
   const measureSourceRef = useRef<VectorSource>(new VectorSource());
+  const cadOsnapSourceRef = useRef<VectorSource>(new VectorSource());
 
   const [baseLayer, setBaseLayer] = useState<BaseMapLayerId>('esri_sat');
   const [showAllParcels, setShowAllParcels] = useState(true);
@@ -116,9 +242,37 @@ export default function ProjectMapScreen({
   const [mapZoom, setMapZoom] = useState(18);
   const [scaleInfo, setScaleInfo] = useState({ denom: 1000, meters: 25 });
 
+  // CAD OSNAP + Parcel Align + Anti-Overlap state
+  const [cadMode, setCadMode] = useState<CadToolMode>('off');
+  const [osnapEnabled, setOsnapEnabled] = useState<OsnapEnabledMap>(DEFAULT_OSNAP_ENABLED);
+  const [blockOverlap, setBlockOverlap] = useState(true);
+  const [cadStep, setCadStep] = useState<CadStep>('pick_base1');
+  const [cadBase1, setCadBase1] = useState<CadBasePoint | null>(null);
+  const [cadTarget1, setCadTarget1] = useState<OsnapCandidate | null>(null);
+  const [cadBase2, setCadBase2] = useState<CadBasePoint | null>(null);
+  const [cadTarget2, setCadTarget2] = useState<OsnapCandidate | null>(null);
+  const [hoverSnap, setHoverSnap] = useState<OsnapCandidate | null>(null);
+  const [cadPreview, setCadPreview] = useState<CadPreviewState | null>(null);
+  const [undoStack, setUndoStack] = useState<UndoSnapshot[]>([]);
+
   // Latest callbacks & state refs for OL listeners and non-resetting auto-fit
   const measureModeRef = useRef(measureMode);
   measureModeRef.current = measureMode;
+  const cadModeRef = useRef(cadMode);
+  cadModeRef.current = cadMode;
+  const cadStepRef = useRef(cadStep);
+  cadStepRef.current = cadStep;
+  const cadBase1Ref = useRef(cadBase1);
+  cadBase1Ref.current = cadBase1;
+  const cadTarget1Ref = useRef(cadTarget1);
+  cadTarget1Ref.current = cadTarget1;
+  const cadBase2Ref = useRef(cadBase2);
+  cadBase2Ref.current = cadBase2;
+  const osnapEnabledRef = useRef(osnapEnabled);
+  osnapEnabledRef.current = osnapEnabled;
+  const lastHoverTsRef = useRef<number>(0);
+  const onUpdateParcelVerticesRef = useRef(onUpdateParcelVertices);
+  onUpdateParcelVerticesRef.current = onUpdateParcelVertices;
   const parcelsRef = useRef(parcels);
   parcelsRef.current = parcels;
   const gnssFixRef = useRef(gnssFix);
@@ -417,6 +571,102 @@ export default function ProjectMapScreen({
       },
     });
 
+    // CAD OSNAP overlay (guides, lock reticle, base points, vectors, ghost preview, overlap crossings)
+    const cadOsnapLayer = new VectorLayer({
+      source: cadOsnapSourceRef.current,
+      style: (feature, resolution) => {
+        const kind = feature.get('kind');
+        if (kind === 'osnap_guide') {
+          if (resolution > 2.5) return undefined;
+          const mode = String(feature.get('mode') || 'endpoint') as OsnapMode;
+          const color = OSNAP_MODE_COLOR[mode] || '#4cd7f6';
+          return new Style({
+            image:
+              mode === 'endpoint'
+                ? new RegularShape({
+                    points: 4,
+                    radius: 5,
+                    angle: Math.PI / 4,
+                    stroke: new Stroke({ color, width: 1.5 }),
+                    fill: new Fill({ color: 'rgba(8, 14, 29, 0.7)' }),
+                  })
+                : mode === 'midpoint'
+                  ? new RegularShape({
+                      points: 3,
+                      radius: 5,
+                      stroke: new Stroke({ color, width: 1.4 }),
+                    })
+                  : new CircleStyle({
+                      radius: 4,
+                      stroke: new Stroke({ color, width: 1.4 }),
+                    }),
+          });
+        }
+        if (kind === 'osnap_lock') {
+          return buildOsnapSymbolStyle(
+            (feature.get('mode') || 'endpoint') as OsnapMode,
+            String(feature.get('label') || ''),
+          );
+        }
+        if (kind === 'cad_base') {
+          return new Style({
+            image: new CircleStyle({
+              radius: 9,
+              fill: new Fill({ color: 'rgba(255, 185, 95, 0.25)' }),
+              stroke: new Stroke({ color: '#ffb95f', width: 2.5 }),
+            }),
+            text: new Text({
+              text: String(feature.get('label') || 'BASE'),
+              offsetY: -19,
+              font: '700 10px "JetBrains Mono", monospace',
+              fill: new Fill({ color: '#ffb95f' }),
+              stroke: new Stroke({ color: '#080e1d', width: 3.5 }),
+            }),
+          });
+        }
+        if (kind === 'cad_vector') {
+          return new Style({
+            stroke: new Stroke({ color: '#ffb95f', width: 2.2, lineDash: [7, 5] }),
+          });
+        }
+        if (kind === 'cad_vector_label') {
+          return new Style({
+            text: new Text({
+              text: String(feature.get('label') || ''),
+              font: '700 10.5px "JetBrains Mono", monospace',
+              fill: new Fill({ color: '#ffb95f' }),
+              stroke: new Stroke({ color: '#080e1d', width: 3.5 }),
+            }),
+          });
+        }
+        if (kind === 'cad_ghost') {
+          const isBad = Boolean(feature.get('isOverlap'));
+          return new Style({
+            fill: new Fill({
+              color: isBad ? 'rgba(244, 63, 94, 0.24)' : 'rgba(78, 222, 163, 0.22)',
+            }),
+            stroke: new Stroke({
+              color: isBad ? '#fb7185' : '#4edea3',
+              width: 2.6,
+              lineDash: [8, 5],
+            }),
+          });
+        }
+        if (kind === 'cad_crossing') {
+          return new Style({
+            image: new RegularShape({
+              points: 4,
+              radius: 8,
+              radius2: 0,
+              angle: Math.PI / 4,
+              stroke: new Stroke({ color: '#fb7185', width: 2.8 }),
+            }),
+          });
+        }
+        return undefined;
+      },
+    });
+
     const initialCenter = fromLonLat([
       activeParcel?.vertices[0]?.lng ?? (gnssFix.isLiveHardware ? gnssFix.lng : -66.9036),
       activeParcel?.vertices[0]?.lat ?? (gnssFix.isLiveHardware ? gnssFix.lat : 10.4806),
@@ -431,6 +681,7 @@ export default function ProjectMapScreen({
         parcelsLayer,
         verticesLayer,
         measureLayer,
+        cadOsnapLayer,
         gnssLayer,
       ],
       view: new View({
@@ -464,8 +715,241 @@ export default function ProjectMapScreen({
     map.on('moveend', updateScale);
     updateScale();
 
-    // Tap interaction: measure OR select any parcel / vertex freely on the map
+    const computeSnapTolM = (coord3857: number[]): number => {
+      const res = map.getView().getResolution() || 1;
+      const latRad = (toLonLat(coord3857)[1] * Math.PI) / 180;
+      return Math.max(0.6, Math.min(25, res * 26 * Math.cos(latRad)));
+    };
+
+    const pickActiveBasePoint = (
+      parcel: FieldParcel,
+      tapUtm: UtmPoint,
+      allowCentroid: boolean,
+    ): CadBasePoint | null => {
+      if (parcel.vertices.length === 0) return null;
+      let bestIdx = 0;
+      let bestD = Infinity;
+      parcel.vertices.forEach((v, idx) => {
+        const d = Math.hypot(tapUtm.e - v.esteRegven, tapUtm.n - v.norteRegven);
+        if (d < bestD) {
+          bestD = d;
+          bestIdx = idx;
+        }
+      });
+
+      if (allowCentroid && parcel.vertices.length >= 3 && parcel.geometryType !== 'abierta' && parcel.geometryType !== 'puntos') {
+        const cent = computePolygonCentroid(
+          parcel.vertices.map((v) => ({ e: v.esteRegven, n: v.norteRegven })),
+        );
+        const dCent = Math.hypot(tapUtm.e - cent.e, tapUtm.n - cent.n);
+        if (dCent < bestD) {
+          return { e: cent.e, n: cent.n, label: `CEN ${parcel.code}` };
+        }
+      }
+
+      const v = parcel.vertices[bestIdx];
+      return {
+        e: v.esteRegven,
+        n: v.norteRegven,
+        label: `${parcel.code} ${v.shortId}`,
+        vertexIndex: bestIdx,
+        vertexId: v.id,
+      };
+    };
+
+    // Throttled pointermove for live OSNAP lock preview when CAD mode is active
+    map.on('pointermove', (evt) => {
+      const mode = cadModeRef.current;
+      const step = cadStepRef.current;
+      const active = activeParcelRef.current;
+      if (mode === 'off' || !active || (step !== 'pick_target1' && step !== 'pick_target2')) {
+        return;
+      }
+      const now = Date.now();
+      if (now - lastHoverTsRef.current < 55) return;
+      lastHoverTsRef.current = now;
+
+      const cursorUtm = coord3857ToUtm(evt.coordinate, active.huso);
+      const tolM = computeSnapTolM(evt.coordinate);
+      const refPt =
+        step === 'pick_target1' ? cadBase1Ref.current : cadBase2Ref.current;
+      const snap = findBestOsnap({
+        cursor: cursorUtm,
+        toleranceM: tolM,
+        parcels: parcelsRef.current,
+        excludeParcelId: active.id,
+        referencePoint: refPt ? { e: refPt.e, n: refPt.n } : null,
+        enabled: osnapEnabledRef.current,
+        includeActiveParcelVertices: mode === 'edit_vertex',
+        activeParcelId: active.id,
+        excludeVertexId: cadBase1Ref.current?.vertexId ?? null,
+      });
+      setHoverSnap(snap);
+    });
+
+    // Tap interaction: CAD OSNAP OR measure OR select any parcel / vertex freely on the map
     map.on('singleclick', (evt) => {
+      const mode = cadModeRef.current;
+      if (mode !== 'off') {
+        const active = activeParcelRef.current;
+        if (!active || active.vertices.length === 0) {
+          onNotifyRef.current('Selecciona primero una parcela para ajustar con OSNAP');
+          return;
+        }
+        const tapUtm = coord3857ToUtm(evt.coordinate, active.huso);
+        const tolM = computeSnapTolM(evt.coordinate);
+        const step = cadStepRef.current;
+        const baseVerts: UtmPoint[] = active.vertices.map((v) => ({
+          e: v.esteRegven,
+          n: v.norteRegven,
+        }));
+
+        if (step === 'pick_base1') {
+          const picked = pickActiveBasePoint(active, tapUtm, mode === 'move_p2p');
+          if (!picked) return;
+          setCadBase1(picked);
+          setCadTarget1(null);
+          setCadBase2(null);
+          setCadTarget2(null);
+          setCadPreview(null);
+          setCadStep('pick_target1');
+          onNotifyRef.current(
+            `Base 1 fijada: ${picked.label} · Ahora toca el destino OSNAP vecino`,
+          );
+          return;
+        }
+
+        if (step === 'pick_target1') {
+          const b1 = cadBase1Ref.current;
+          if (!b1) return;
+          const snap =
+            findBestOsnap({
+              cursor: tapUtm,
+              toleranceM: tolM,
+              parcels: parcelsRef.current,
+              excludeParcelId: active.id,
+              referencePoint: { e: b1.e, n: b1.n },
+              enabled: osnapEnabledRef.current,
+              includeActiveParcelVertices: mode === 'edit_vertex',
+              activeParcelId: active.id,
+              excludeVertexId: b1.vertexId ?? null,
+            }) ?? {
+              mode: 'nearest' as OsnapMode,
+              e: Math.round(tapUtm.e * 1000) / 1000,
+              n: Math.round(tapUtm.n * 1000) / 1000,
+              distM: 0,
+              parcelId: '',
+              parcelCode: 'LIBRE',
+              label: 'LIBRE',
+            };
+
+          setCadTarget1(snap);
+          setHoverSnap(snap);
+
+          if (mode === 'align_2p') {
+            setCadStep('pick_base2');
+            onNotifyRef.current(
+              `Destino 1 (${snap.label}) · Toca el 2do vértice de tu parcela para alinear lindero`,
+            );
+            return;
+          }
+
+          if (mode === 'edit_vertex' && b1.vertexIndex !== undefined) {
+            const mv = moveSingleVertex(baseVerts, b1.vertexIndex, snap);
+            const overlap = checkParcelOverlaps({
+              candidateParcelId: active.id,
+              candidateVertices: mv.vertices,
+              allParcels: parcelsRef.current,
+            });
+            setCadPreview({
+              vertices: mv.vertices,
+              summary: `Vértice → ${snap.label} (Δ ${mv.distanceM.toFixed(3)} m)`,
+              overlap,
+              dE: mv.dE,
+              dN: mv.dN,
+            });
+            setCadStep('confirm');
+            return;
+          }
+
+          const tr = translateParcelRigid(baseVerts, b1, snap);
+          const overlap = checkParcelOverlaps({
+            candidateParcelId: active.id,
+            candidateVertices: tr.vertices,
+            allParcels: parcelsRef.current,
+          });
+          setCadPreview({
+            vertices: tr.vertices,
+            summary: `${b1.label} → ${snap.label} (ΔE ${tr.dE >= 0 ? '+' : ''}${tr.dE.toFixed(2)}m · ΔN ${tr.dN >= 0 ? '+' : ''}${tr.dN.toFixed(2)}m)`,
+            overlap,
+            dE: tr.dE,
+            dN: tr.dN,
+          });
+          setCadStep('confirm');
+          return;
+        }
+
+        if (step === 'pick_base2') {
+          const b1 = cadBase1Ref.current;
+          const picked = pickActiveBasePoint(active, tapUtm, false);
+          if (!picked) return;
+          if (b1 && picked.vertexId === b1.vertexId) {
+            onNotifyRef.current('Elige un 2do vértice distinto al Base 1');
+            return;
+          }
+          setCadBase2(picked);
+          setCadStep('pick_target2');
+          onNotifyRef.current(
+            `Base 2 fijada: ${picked.label} · Toca el 2do punto del lindero vecino`,
+          );
+          return;
+        }
+
+        if (step === 'pick_target2') {
+          const b1 = cadBase1Ref.current;
+          const t1 = cadTarget1Ref.current;
+          const b2 = cadBase2Ref.current;
+          if (!b1 || !t1 || !b2) return;
+          const snap2 =
+            findBestOsnap({
+              cursor: tapUtm,
+              toleranceM: tolM,
+              parcels: parcelsRef.current,
+              excludeParcelId: active.id,
+              referencePoint: { e: b2.e, n: b2.n },
+              enabled: osnapEnabledRef.current,
+            }) ?? {
+              mode: 'nearest' as OsnapMode,
+              e: Math.round(tapUtm.e * 1000) / 1000,
+              n: Math.round(tapUtm.n * 1000) / 1000,
+              distM: 0,
+              parcelId: '',
+              parcelCode: 'LIBRE',
+              label: 'LIBRE',
+            };
+          setCadTarget2(snap2);
+          setHoverSnap(snap2);
+
+          const al = alignParcelTwoPoints(baseVerts, b1, t1, b2, snap2);
+          const overlap = checkParcelOverlaps({
+            candidateParcelId: active.id,
+            candidateVertices: al.vertices,
+            allParcels: parcelsRef.current,
+          });
+          setCadPreview({
+            vertices: al.vertices,
+            summary: `Alineado a ${t1.label} / ${snap2.label} (giro ${al.rotationDeg >= 0 ? '+' : ''}${al.rotationDeg.toFixed(2)}°)`,
+            overlap,
+            dE: al.dE,
+            dN: al.dN,
+            rotationDeg: al.rotationDeg,
+          });
+          setCadStep('confirm');
+          return;
+        }
+        return;
+      }
+
       if (measureModeRef.current) {
         const pt = evt.coordinate as [number, number];
         setMeasurePts((prev) => [...prev, pt]);
@@ -698,6 +1182,265 @@ export default function ProjectMapScreen({
     });
   }, [measurePts]);
 
+  // Update CAD OSNAP overlay (guides, active lock, base points, vectors, ghost polygon, overlap crossings)
+  useEffect(() => {
+    const cSrc = cadOsnapSourceRef.current;
+    cSrc.clear();
+    if (cadMode === 'off' || !activeParcel) return;
+
+    const huso = activeParcel.huso || 19;
+
+    // 1) Neighbor OSNAP guide dots
+    const guides = collectVisibleOsnapGuides(parcels, activeParcel.id, osnapEnabled);
+    for (const g of guides) {
+      cSrc.addFeature(
+        new Feature({
+          geometry: new Point(utmTo3857(g.e, g.n, huso)),
+          kind: 'osnap_guide',
+          mode: g.mode,
+        }),
+      );
+    }
+
+    // 2) Ghost preview polygon + overlap crossing marks
+    if (cadPreview && cadPreview.vertices.length > 0) {
+      const ghostRing = cadPreview.vertices.map((v) => utmTo3857(v.e, v.n, huso));
+      const isBad =
+        cadPreview.overlap.hasOverlap ||
+        cadPreview.overlap.hasDuplicateVertices ||
+        cadPreview.overlap.hasSelfIntersection;
+
+      const geom =
+        ghostRing.length >= 3 && activeParcel.geometryType !== 'abierta' && activeParcel.geometryType !== 'puntos'
+          ? new Polygon([[...ghostRing, ghostRing[0]]])
+          : ghostRing.length >= 2
+            ? new LineString(ghostRing)
+            : new Point(ghostRing[0]);
+
+      cSrc.addFeature(
+        new Feature({
+          geometry: geom,
+          kind: 'cad_ghost',
+          isOverlap: isBad,
+        }),
+      );
+
+      for (const ov of cadPreview.overlap.overlappingParcels) {
+        for (const cp of ov.crossingPoints) {
+          cSrc.addFeature(
+            new Feature({
+              geometry: new Point(utmTo3857(cp.e, cp.n, huso)),
+              kind: 'cad_crossing',
+            }),
+          );
+        }
+      }
+    }
+
+    // 3) Base points and displacement vectors
+    if (cadBase1) {
+      const b1Coord = utmTo3857(cadBase1.e, cadBase1.n, huso);
+      cSrc.addFeature(
+        new Feature({
+          geometry: new Point(b1Coord),
+          kind: 'cad_base',
+          label: cadMode === 'align_2p' ? 'BASE 1' : 'BASE',
+        }),
+      );
+      if (cadTarget1) {
+        const t1Coord = utmTo3857(cadTarget1.e, cadTarget1.n, huso);
+        cSrc.addFeature(
+          new Feature({
+            geometry: new LineString([b1Coord, t1Coord]),
+            kind: 'cad_vector',
+          }),
+        );
+        const distM = Math.hypot(cadTarget1.e - cadBase1.e, cadTarget1.n - cadBase1.n);
+        if (distM > 0.05) {
+          cSrc.addFeature(
+            new Feature({
+              geometry: new Point([(b1Coord[0] + t1Coord[0]) / 2, (b1Coord[1] + t1Coord[1]) / 2]),
+              kind: 'cad_vector_label',
+              label: `${distM.toFixed(3)} m`,
+            }),
+          );
+        }
+      }
+    }
+
+    if (cadBase2) {
+      const b2Coord = utmTo3857(cadBase2.e, cadBase2.n, huso);
+      cSrc.addFeature(
+        new Feature({
+          geometry: new Point(b2Coord),
+          kind: 'cad_base',
+          label: 'BASE 2',
+        }),
+      );
+      if (cadTarget2) {
+        const t2Coord = utmTo3857(cadTarget2.e, cadTarget2.n, huso);
+        cSrc.addFeature(
+          new Feature({
+            geometry: new LineString([b2Coord, t2Coord]),
+            kind: 'cad_vector',
+          }),
+        );
+      }
+    }
+
+    // 4) Active OSNAP lock symbol
+    const activeLock = cadTarget2 || (cadStep === 'confirm' ? cadTarget1 : hoverSnap || cadTarget1);
+    if (activeLock) {
+      cSrc.addFeature(
+        new Feature({
+          geometry: new Point(utmTo3857(activeLock.e, activeLock.n, huso)),
+          kind: 'osnap_lock',
+          mode: activeLock.mode,
+          label: activeLock.label,
+        }),
+      );
+    }
+  }, [
+    activeParcel,
+    cadBase1,
+    cadBase2,
+    cadMode,
+    cadPreview,
+    cadStep,
+    cadTarget1,
+    cadTarget2,
+    hoverSnap,
+    osnapEnabled,
+    parcels,
+  ]);
+
+  const resetCadSelection = useCallback(() => {
+    setCadBase1(null);
+    setCadTarget1(null);
+    setCadBase2(null);
+    setCadTarget2(null);
+    setHoverSnap(null);
+    setCadPreview(null);
+    setCadStep('pick_base1');
+  }, []);
+
+  const handleToggleCadTool = () => {
+    if (!activeParcel) {
+      onNotify('Selecciona primero una parcela para usar OSNAP CAD');
+      return;
+    }
+    if (cadMode === 'off') {
+      setMeasureMode(false);
+      setMeasurePts([]);
+      setShowAllParcels(true);
+      resetCadSelection();
+      setCadMode('move_p2p');
+      onNotify(`OSNAP CAD activo en ${activeParcel.code} · Toca vértice o centro base`);
+    } else {
+      resetCadSelection();
+      setCadMode('off');
+      onNotify('Herramienta OSNAP CAD cerrada');
+    }
+  };
+
+  const handleSwitchCadSubMode = (nextMode: Exclude<CadToolMode, 'off'>) => {
+    resetCadSelection();
+    setCadMode(nextMode);
+    if (nextMode === 'move_p2p') {
+      onNotify('Mover P→P: toca vértice/centro base de tu parcela');
+    } else if (nextMode === 'align_2p') {
+      onNotify('Alinear 2P: toca Base 1 de tu parcela para coincidir con lindero vecino');
+    } else {
+      onNotify('Editar Vértice: toca el vértice que deseas ajustar con OSNAP');
+    }
+  };
+
+  const handleNudgePreview = (dE: number, dN: number) => {
+    if (!activeParcel || !cadPreview) return;
+    const isVertexEdit = cadMode === 'edit_vertex' && cadBase1?.vertexIndex !== undefined;
+    const moved = cadPreview.vertices.map((v, idx) =>
+      !isVertexEdit || idx === cadBase1!.vertexIndex
+        ? {
+            e: Math.round((v.e + dE) * 1000) / 1000,
+            n: Math.round((v.n + dN) * 1000) / 1000,
+          }
+        : v,
+    );
+    const overlap = checkParcelOverlaps({
+      candidateParcelId: activeParcel.id,
+      candidateVertices: moved,
+      allParcels: parcels,
+    });
+    const nextDE = Math.round((cadPreview.dE + dE) * 1000) / 1000;
+    const nextDN = Math.round((cadPreview.dN + dN) * 1000) / 1000;
+    setCadPreview({
+      ...cadPreview,
+      vertices: moved,
+      dE: nextDE,
+      dN: nextDN,
+      summary: `Ajuste ΔE ${nextDE >= 0 ? '+' : ''}${nextDE.toFixed(2)}m · ΔN ${nextDN >= 0 ? '+' : ''}${nextDN.toFixed(2)}m`,
+      overlap,
+    });
+  };
+
+  const handleApplyCadAdjustment = () => {
+    if (!activeParcel || !cadPreview || !onUpdateParcelVertices) return;
+    const hasConflict =
+      cadPreview.overlap.hasOverlap ||
+      cadPreview.overlap.hasDuplicateVertices ||
+      cadPreview.overlap.hasSelfIntersection;
+
+    if (blockOverlap && hasConflict) {
+      onNotify(
+        cadPreview.overlap.hasOverlap
+          ? `Superposición bloqueada (${cadPreview.overlap.totalOverlapAreaM2.toFixed(2)} m²) · Ajusta o desactiva bloqueo`
+          : cadPreview.overlap.hasDuplicateVertices
+            ? 'Vértices duplicados detectados en el polígono'
+            : 'Auto-intersección de linderos detectada',
+      );
+      return;
+    }
+
+    setUndoStack((prev) => [
+      ...prev.slice(-14),
+      {
+        parcelId: activeParcel.id,
+        parcelCode: activeParcel.code,
+        vertices: activeParcel.vertices.map((v) => ({
+          id: v.id,
+          esteRegven: v.esteRegven,
+          norteRegven: v.norteRegven,
+          cota: v.cota,
+        })),
+      },
+    ]);
+
+    onUpdateParcelVertices(
+      activeParcel.id,
+      activeParcel.vertices.map((v, idx) => ({
+        id: v.id,
+        esteRegven: cadPreview.vertices[idx]?.e ?? v.esteRegven,
+        norteRegven: cadPreview.vertices[idx]?.n ?? v.norteRegven,
+        cota: v.cota,
+      })),
+      `✓ ${activeParcel.code} ajustada (${cadPreview.summary})`,
+    );
+
+    resetCadSelection();
+  };
+
+  const handleUndoCad = () => {
+    if (undoStack.length === 0 || !onUpdateParcelVertices) return;
+    const last = undoStack[undoStack.length - 1];
+    setUndoStack((prev) => prev.slice(0, -1));
+    onUpdateParcelVertices(
+      last.parcelId,
+      last.vertices,
+      `↩ Deshecho último ajuste en ${last.parcelCode}`,
+    );
+    resetCadSelection();
+  };
+
   const handleZoomBy = (delta: number) => {
     const view = mapRef.current?.getView();
     if (!view) return;
@@ -907,6 +1650,10 @@ export default function ProjectMapScreen({
             type="button"
             aria-label="Medir Distancia"
             onClick={() => {
+              if (cadMode !== 'off') {
+                resetCadSelection();
+                setCadMode('off');
+              }
               setMeasureMode((prev) => {
                 const next = !prev;
                 if (!next) setMeasurePts([]);
@@ -920,6 +1667,19 @@ export default function ProjectMapScreen({
             title="Medir distancia libre sobre el mapa"
           >
             <Ruler className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            aria-label="OSNAP CAD / Mover y Alinear Parcela"
+            onClick={handleToggleCadTool}
+            className={`w-8 h-8 rounded flex items-center justify-center transition-colors ${
+              cadMode !== 'off'
+                ? 'text-[#003640] bg-[#4cd7f6]'
+                : 'text-[#bcc9cd] hover:text-[#4cd7f6]'
+            }`}
+            title="Herramienta CAD OSNAP: mover, alinear linderos y evitar superposición"
+          >
+            <Magnet className="w-4 h-4" />
           </button>
           <button
             type="button"
@@ -981,9 +1741,245 @@ export default function ProjectMapScreen({
           </button>
         </div>
 
-        {/* Bottom Selected Parcel Telemetry Card / Empty State */}
+        {/* Bottom CAD OSNAP Dock OR Selected Parcel Telemetry Card / Empty State */}
         <div className="absolute bottom-3 inset-x-3 z-20">
-          {activeParcel ? (
+          {cadMode !== 'off' && activeParcel ? (
+            <div className="bg-[#151b2b]/95 backdrop-blur-xl rounded-xl p-2.5 shadow-2xl flex flex-col gap-2 border border-[#4cd7f6]/55">
+              {/* Header: Active tool modes + Undo + Close */}
+              <div className="flex items-center justify-between gap-1.5">
+                <div className="flex items-center gap-1 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchCadSubMode('move_p2p')}
+                    className={`px-2 py-1 rounded font-stitch-mono text-[9.5px] font-bold flex items-center gap-1 ${
+                      cadMode === 'move_p2p'
+                        ? 'bg-[#4cd7f6] text-[#003640]'
+                        : 'bg-[#242a3a] text-[#bcc9cd]'
+                    }`}
+                  >
+                    <Move className="w-3 h-3" />
+                    <span>Mover P→P</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchCadSubMode('align_2p')}
+                    className={`px-2 py-1 rounded font-stitch-mono text-[9.5px] font-bold ${
+                      cadMode === 'align_2p'
+                        ? 'bg-[#4cd7f6] text-[#003640]'
+                        : 'bg-[#242a3a] text-[#bcc9cd]'
+                    }`}
+                  >
+                    Alinear 2P
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchCadSubMode('edit_vertex')}
+                    className={`px-2 py-1 rounded font-stitch-mono text-[9.5px] font-bold ${
+                      cadMode === 'edit_vertex'
+                        ? 'bg-[#4cd7f6] text-[#003640]'
+                        : 'bg-[#242a3a] text-[#bcc9cd]'
+                    }`}
+                  >
+                    Vértice
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-1 shrink-0">
+                  {undoStack.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleUndoCad}
+                      className="w-7 h-7 rounded bg-[#242a3a] text-[#ffb95f] flex items-center justify-center"
+                      title={`Deshacer (${undoStack.length})`}
+                    >
+                      <Undo2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleToggleCadTool}
+                    className="w-7 h-7 rounded bg-[#242a3a] text-[#bcc9cd] flex items-center justify-center"
+                    title="Cerrar CAD OSNAP"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              {/* OSNAP toggles + Anti-overlap lock */}
+              <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+                {OSNAP_MODES.map((m) => {
+                  const on = osnapEnabled[m];
+                  return (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() =>
+                        setOsnapEnabled((prev) => ({ ...prev, [m]: !prev[m] }))
+                      }
+                      className="px-1.5 py-0.5 rounded font-stitch-mono text-[9px] font-bold border shrink-0 transition-colors"
+                      style={{
+                        borderColor: on ? OSNAP_MODE_COLOR[m] : '#2f3445',
+                        backgroundColor: on ? `${OSNAP_MODE_COLOR[m]}22` : '#0d1322',
+                        color: on ? OSNAP_MODE_COLOR[m] : '#869397',
+                      }}
+                    >
+                      {OSNAP_SHORT_LABEL[m]}
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() => setBlockOverlap((b) => !b)}
+                  className={`ml-auto px-1.5 py-0.5 rounded font-stitch-mono text-[9px] font-bold border flex items-center gap-0.5 shrink-0 ${
+                    blockOverlap
+                      ? 'border-[#4edea3] bg-[#4edea3]/15 text-[#4edea3]'
+                      : 'border-[#ffb95f] bg-[#ffb95f]/15 text-[#ffb95f]'
+                  }`}
+                  title="Bloquear superposición de linderos vecinos"
+                >
+                  {blockOverlap ? (
+                    <ShieldCheck className="w-3 h-3" />
+                  ) : (
+                    <ShieldAlert className="w-3 h-3" />
+                  )}
+                  <span>{blockOverlap ? 'Sin solape' : 'Libre'}</span>
+                </button>
+              </div>
+
+              {/* Step guidance or Confirmation QA/QC panel */}
+              {cadStep !== 'confirm' ? (
+                <div className="bg-[#080e1d] border border-[#242a3a] rounded-lg px-2.5 py-2 flex items-center justify-between gap-2 font-stitch-mono text-[10px]">
+                  <span className="text-[#dde2f8] leading-snug">
+                    {cadStep === 'pick_base1' &&
+                      (cadMode === 'move_p2p'
+                        ? `1/2 Toca vértice o centro base de ${activeParcel.code}`
+                        : cadMode === 'align_2p'
+                          ? `1/4 Toca Base 1 de ${activeParcel.code}`
+                          : `1/2 Toca el vértice a mover en ${activeParcel.code}`)}
+                    {cadStep === 'pick_target1' &&
+                      `Toca punto OSNAP destino para ${cadBase1?.label ?? 'Base 1'}`}
+                    {cadStep === 'pick_base2' &&
+                      `3/4 Toca Base 2 (otro vértice de ${activeParcel.code})`}
+                    {cadStep === 'pick_target2' &&
+                      `4/4 Toca 2do punto del lindero vecino`}
+                  </span>
+                  {cadBase1 && (
+                    <button
+                      type="button"
+                      onClick={resetCadSelection}
+                      className="px-2 py-1 rounded bg-[#242a3a] text-[#ffb95f] font-bold shrink-0 flex items-center gap-1"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      <span>Reiniciar</span>
+                    </button>
+                  )}
+                </div>
+              ) : (
+                cadPreview && (
+                  <div className="space-y-1.5">
+                    <div
+                      className={`rounded-lg px-2.5 py-1.5 border font-stitch-mono text-[10px] flex items-center justify-between gap-2 ${
+                        cadPreview.overlap.hasOverlap ||
+                        cadPreview.overlap.hasDuplicateVertices ||
+                        cadPreview.overlap.hasSelfIntersection
+                          ? 'bg-rose-500/15 border-rose-500/60 text-rose-200'
+                          : 'bg-[#00a572]/15 border-[#4edea3]/60 text-[#4edea3]'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="font-bold truncate">{cadPreview.summary}</div>
+                        <div className="text-[9.5px] opacity-95 flex items-center gap-1">
+                          {cadPreview.overlap.hasOverlap ? (
+                            <>
+                              <AlertTriangle className="w-3 h-3 shrink-0" />
+                              <span>
+                                Solape: {cadPreview.overlap.totalOverlapAreaM2.toFixed(2)} m² (
+                                {cadPreview.overlap.overlappingParcels
+                                  .map((o) => o.code)
+                                  .join(', ')}
+                                )
+                              </span>
+                            </>
+                          ) : cadPreview.overlap.hasDuplicateVertices ? (
+                            <span>Vértices duplicados dentro de la parcela</span>
+                          ) : cadPreview.overlap.hasSelfIntersection ? (
+                            <span>Auto-intersección de linderos detectada</span>
+                          ) : (
+                            <span>
+                              ✓ 0.00 m² solape
+                              {cadPreview.overlap.sharedVertexMatches > 0
+                                ? ` · ${cadPreview.overlap.sharedVertexMatches} vértice(s) coincidente(s)`
+                                : ''}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Micro-nudge buttons (±0.10 m) + Apply / Cancel */}
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => handleNudgePreview(-0.1, 0)}
+                        className="w-8 h-9 rounded bg-[#242a3a] text-[#dde2f8] flex items-center justify-center"
+                        title="Oeste -0.10m"
+                      >
+                        <ArrowLeft className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleNudgePreview(0, 0.1)}
+                        className="w-8 h-9 rounded bg-[#242a3a] text-[#dde2f8] flex items-center justify-center"
+                        title="Norte +0.10m"
+                      >
+                        <ArrowUp className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleNudgePreview(0, -0.1)}
+                        className="w-8 h-9 rounded bg-[#242a3a] text-[#dde2f8] flex items-center justify-center"
+                        title="Sur -0.10m"
+                      >
+                        <ArrowDown className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleNudgePreview(0.1, 0)}
+                        className="w-8 h-9 rounded bg-[#242a3a] text-[#dde2f8] flex items-center justify-center"
+                        title="Este +0.10m"
+                      >
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={resetCadSelection}
+                        className="px-2.5 h-9 rounded bg-[#242a3a] text-[#bcc9cd] font-stitch-headline text-[10.5px] font-bold uppercase shrink-0"
+                      >
+                        Rehacer
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleApplyCadAdjustment}
+                        disabled={
+                          !onUpdateParcelVertices ||
+                          (blockOverlap &&
+                            (cadPreview.overlap.hasOverlap ||
+                              cadPreview.overlap.hasDuplicateVertices ||
+                              cadPreview.overlap.hasSelfIntersection))
+                        }
+                        className="flex-1 h-9 rounded bg-[#4edea3] hover:bg-[#6ffbbe] text-[#003824] font-stitch-headline text-[11px] font-bold uppercase flex items-center justify-center gap-1 disabled:opacity-40"
+                      >
+                        <Check className="w-4 h-4" />
+                        <span>Aplicar</span>
+                      </button>
+                    </div>
+                  </div>
+                )
+              )}
+            </div>
+          ) : activeParcel ? (
             <div className="bg-[#191f2f]/95 backdrop-blur-xl rounded-xl p-3 shadow-2xl flex flex-col gap-2 border border-[#2f3445]/80">
               <div className="flex items-center justify-between gap-2">
                 <button

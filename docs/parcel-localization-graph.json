@@ -118,6 +118,24 @@
       "responsibility": "Native satellite skyplot/CN0, dispersion bullseye, IMU bubble level, convergence chart, manual Shift/antenna/geoid settings, and 10-epoch BM calibration."
     },
     {
+      "id": "mobile_cad_osnap",
+      "path": "lib/mobileCadOsnap.ts",
+      "layer": "cad_geometry",
+      "exports": [
+        "DEFAULT_OSNAP_ENABLED",
+        "findBestOsnap",
+        "collectVisibleOsnapGuides",
+        "translateParcelRigid",
+        "alignParcelTwoPoints",
+        "moveSingleVertex",
+        "checkParcelOverlaps",
+        "computePolygonAreaM2",
+        "computePolygonCentroid"
+      ],
+      "frames": ["REGVEN_UTM_Meters"],
+      "responsibility": "Pure CAD OSNAP engine (END/INT/MID/PER/CEN/NEA), rigid point-to-point move, 2-point boundary alignment (zero scale), single vertex move, and ear-clipping + Sutherland-Hodgman overlap QA/QC."
+    },
+    {
       "id": "math_verification_script",
       "path": "scripts/verify-localization-math.mjs",
       "layer": "verification",
@@ -134,7 +152,8 @@
     { "from": "mobile_shell", "to": "mobile_gnss_correction", "payload": "rawGnssFix, gnssSamples, GnssCorrectionConfig" },
     { "from": "mobile_gnss_correction", "to": "mobile_shell", "payload": "correctedGnssFix, GnssFieldStats" },
     { "from": "mobile_shell", "to": "point_locate_screen", "payload": "correctedGnssFix, rawGnssFix, parcel, shiftEste/shiftNorte" },
-    { "from": "mobile_shell", "to": "project_map_screen", "payload": "correctedGnssFix, parcels" },
+    { "from": "mobile_shell", "to": "project_map_screen", "payload": "correctedGnssFix, parcels, onUpdateParcelVertices" },
+    { "from": "mobile_cad_osnap", "to": "project_map_screen", "payload": "OSNAP candidates, rigid/2P/vertex transforms, overlap QA/QC" },
     { "from": "mobile_shell", "to": "gnss_diagnostics_screen", "payload": "rawGnssFix, correctedGnssFix, gnssStats, nativeGnss" },
     { "from": "mobile_compass_ar", "to": "point_locate_screen", "payload": "headingDeg (UTM Grid North), camBasisGrid, AR (u%, v%), declinationDeg, convergenceDeg, magAccuracy" },
     { "from": "point_locate_screen", "to": "stakeout_radar", "payload": "deltaNorthM, deltaEastM, targetAzimuthDeg, deviceHeadingDeg" },

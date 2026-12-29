@@ -1098,6 +1098,70 @@ export default function GeoGis6MobileShell() {
     notify(`${built.length} parcela(s) integradas al proyecto móvil.`);
   };
 
+  const handleUpdateParcelVertices = useCallback(
+    (
+      parcelId: string,
+      updatedVertices: Array<{ id: string; esteRegven: number; norteRegven: number; cota?: number }>,
+      summaryMsg?: string,
+    ) => {
+      if (!selectedProject) return;
+      const patchMap = new Map(updatedVertices.map((uv) => [uv.id, uv]));
+
+      const nextParcels = parcels.map((p) => {
+        if (p.id !== parcelId) return p;
+        const rebuiltVertices = p.vertices.map((v) => {
+          const patch = patchMap.get(v.id);
+          if (!patch) {
+            return {
+              id: v.id,
+              shortId: v.shortId,
+              code: v.code,
+              description: v.description,
+              esteRegven: v.esteRegven,
+              norteRegven: v.norteRegven,
+              cota: v.cota,
+            };
+          }
+          // Leave lat/lng/PSAD56 unset so buildFieldParcelFromVertices recomputes exact WGS84 & PSAD56
+          return {
+            id: v.id,
+            shortId: v.shortId,
+            code: v.code,
+            description: v.description,
+            esteRegven: patch.esteRegven,
+            norteRegven: patch.norteRegven,
+            cota: patch.cota ?? v.cota,
+          };
+        });
+
+        return buildFieldParcelFromVertices({
+          id: p.id,
+          code: p.code,
+          location: p.location,
+          sector: p.sector,
+          zoneTag: p.zoneTag,
+          owner: p.owner,
+          cadastralId: p.cadastralId,
+          huso: p.huso,
+          areaDocumentalM2: p.areaDocumentalM2,
+          geometryType: p.geometryType,
+          rawVertices: rebuiltVertices,
+        });
+      });
+
+      setParcels(nextParcels);
+      saveLocalParcels(selectedProject.id, nextParcels);
+      const nextProjects = markProjectPendingPush(
+        selectedProject.id,
+        nextParcels.length,
+        projectsRef.current,
+      );
+      setProjects(nextProjects);
+      notify(summaryMsg || 'Parcela ajustada con OSNAP y guardada en dispositivo');
+    },
+    [notify, parcels, selectedProject],
+  );
+
   const handleStakeVertex = (vertexId: string) => {
     if (!activeParcel) return;
     setSelectedVertexId(vertexId);
@@ -1451,6 +1515,7 @@ export default function GeoGis6MobileShell() {
             onOpenParcel={() => setActiveScreen('parcela')}
             onOpenProjects={() => setActiveScreen('auth')}
             onCreateStarterParcel={handleCreateStarterParcelFromGps}
+            onUpdateParcelVertices={handleUpdateParcelVertices}
             onStakeVertex={handleStakeVertex}
             onCenterGps={() =>
               notify(
