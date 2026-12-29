@@ -16,16 +16,11 @@
     "moduleResolution": "bundler",
     "baseUrl": ".",
     "typeRoots": [
-      "./node_modules/@types",
-      "../GeoGis_Desktop/node_modules/@types"
+      "./node_modules/@types"
     ],
     "paths": {
       "@/*": [
         "./*"
-      ],
-      "*": [
-        "./node_modules/*",
-        "../GeoGis_Desktop/node_modules/*"
       ]
     },
     "resolveJsonModule": true,
